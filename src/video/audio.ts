@@ -1,6 +1,22 @@
 export const FPS = 24;
 export const BANDS = 28; // mirrored to 56 bars on screen
 
+/**
+ * How loud a song plays `t` seconds into it, 1 as recorded: its own volume, and its fades in and
+ * out. The preview and the exported video use the same, so they sound alike.
+ */
+export const songGain = (song: { frames: number; volume?: number; fadeIn?: number; fadeOut?: number }, t: number) => {
+  const db = song.volume ?? 0;
+  if (db <= -60) return 0;
+  let level = 10 ** (db / 20);
+  if (song.fadeIn) level *= Math.min(1, Math.max(0, t / song.fadeIn));
+  if (song.fadeOut) level *= Math.min(1, Math.max(0, (song.frames / FPS - t) / song.fadeOut));
+  return level;
+};
+/** Whether a song plays as recorded, so its sound can be copied as it is. */
+export const plain = (song: { volume?: number; fadeIn?: number; fadeOut?: number }) =>
+  !song.volume && !song.fadeIn && !song.fadeOut;
+
 const RATE = 22050;
 const FFT = 2048;
 

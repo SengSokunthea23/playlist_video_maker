@@ -9,7 +9,7 @@ import {
   getFirstEncodableAudioCodec,
   getFirstEncodableVideoCodec,
 } from "mediabunny";
-import { FPS, decode } from "./audio";
+import { FPS, decode, plain, songGain } from "./audio";
 import { Renderer, type Scene, sizeOf, totalFrames } from "./renderer";
 
 const RATE = 48000; // divides evenly by 24 fps, so sound and picture never drift
@@ -69,21 +69,31 @@ export const exportVideo = async ({ scene, height, from, to, fade, file, signal,
     await output.start();
     const last = Math.min(to, totalFrames(scene.songs));
     let start = 0;
+    // Pieces cut from one long file share it: it is decoded once.
+    let decoded = null as { blob: Blob; sound: AudioBuffer } | null;
     for (const song of scene.songs) {
       const songStart = start;
       const songEnd = start + song.frames;
       start = songEnd;
       if (songEnd <= from || songStart >= last) continue;
-      const sound = await decode(song.blob, RATE);
+      if (decoded?.blob !== song.blob) decoded = { blob: song.blob, sound: await decode(song.blob, RATE) };
+      const { sound } = decoded;
+      const base = Math.round((song.start ?? 0) * RATE);
       const end = Math.min(last, songEnd);
       for (let f = Math.max(from, songStart); f < end; f += FPS) {
         const stop = Math.min(end, f + FPS);
         const perFrame = RATE / FPS;
         const piece = new AudioBuffer({ length: (stop - f) * perFrame, numberOfChannels: 2, sampleRate: RATE });
-        const offset = (f - songStart) * perFrame;
+        const offset = base + (f - songStart) * perFrame;
         for (const channel of [0, 1]) {
           const data = sound.getChannelData(Math.min(channel, sound.numberOfChannels - 1));
           const part = data.slice(offset, offset + piece.length);
+          if (!plain(song)) {
+            // The song's own volume and fades, as the preview plays them.
+            const at = (f - songStart) * perFrame;
+            for (let i = 0; i < part.length; i++)
+              part[i] = Math.max(-1, Math.min(1, part[i] * songGain(song, (at + i) / RATE)));
+          }
           if (fade) {
             const [fadeIn, fadeOut] = [0.25 * RATE, Math.min(1.5 * RATE, ((last - from) * perFrame) / 3)];
             const before = (f - from) * perFrame;

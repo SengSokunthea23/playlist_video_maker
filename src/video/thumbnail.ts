@@ -25,6 +25,8 @@ export type Thumb = {
   frame: PhotoFrame;
   /** The 9:16 cover has its own crop. */
   tallFrame: PhotoFrame;
+  /** The picture is the design of the video itself (every song in its list, none playing). */
+  fromVideo?: boolean;
 };
 
 type Mood = { name: string; light: string; dark: string; accent: string; ink: string };
@@ -46,6 +48,7 @@ export const THUMB_DEFAULTS: Thumb = {
   brand: "S-Thea",
   frame: { x: 0.5, y: 0.3, zoom: 1 },
   tallFrame: { x: 0.5, y: 0.3, zoom: 1 },
+  fromVideo: true,
 };
 
 /** Room to move the photo, as a share of the preview's width and height. */

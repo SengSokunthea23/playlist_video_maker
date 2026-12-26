@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { FPS } from "../video/audio";
+import { FPS, songGain } from "../video/audio";
 import { songAt, totalFrames } from "../video/renderer";
 import type { Song } from "../types";
 
@@ -11,14 +11,48 @@ export const usePlayer = (songs: Song[]) => {
   songsRef.current = songs;
   const currentId = useRef<string | null>(null);
   const url = useRef("");
+  const file = useRef<Blob | null>(null);
   const pausedAt = useRef(0); // frame shown while no audio is moving
+  /**
+   * The sound goes through a gain, so a song can play louder than recorded and fade. Made on the
+   * first Play, as browsers allow sound only after a click.
+   */
+  const graph = useRef<{ ctx: AudioContext; gain: GainNode } | null>(null);
+  const wire = useCallback(() => {
+    if (graph.current) {
+      void graph.current.ctx.resume();
+      return;
+    }
+    try {
+      const ctx = new AudioContext();
+      const gain = ctx.createGain();
+      ctx.createMediaElementSource(audio).connect(gain).connect(ctx.destination);
+      graph.current = { ctx, gain };
+    } catch {
+      // Without Web Audio the volume can only go down, which the element does.
+    }
+  }, [audio]);
+  /** Sets the loudness for `song`, `local` seconds into it. */
+  const level = useCallback(
+    (song: Song, local: number) => {
+      const g = songGain(song, local);
+      const node = graph.current;
+      if (node) node.gain.gain.setTargetAtTime(g, node.ctx.currentTime, 0.02);
+      else audio.volume = Math.min(1, g);
+    },
+    [audio],
+  );
 
   const load = useCallback(
     (song: Song) => {
       if (currentId.current === song.id) return;
-      URL.revokeObjectURL(url.current);
-      url.current = URL.createObjectURL(song.blob);
-      audio.src = url.current;
+      // Pieces cut from one file keep playing the same file, only from another place.
+      if (file.current !== song.blob) {
+        URL.revokeObjectURL(url.current);
+        url.current = URL.createObjectURL(song.blob);
+        audio.src = url.current;
+        file.current = song.blob;
+      }
       currentId.current = song.id;
     },
     [audio],
@@ -30,9 +64,18 @@ export const usePlayer = (songs: Song[]) => {
     const index = list.findIndex((song) => song.id === currentId.current);
     if (index < 0) return pausedAt.current;
     const from = totalFrames(list.slice(0, index));
-    pausedAt.current = from + Math.min(list[index].frames - 1, Math.floor(audio.currentTime * FPS));
+    const song = list[index];
+    const local = audio.currentTime - (song.start ?? 0);
+    // A piece of a longer file ends before the file does: then the next song starts.
+    if (song.start !== undefined && local >= song.frames / FPS) {
+      next.current();
+      return pausedAt.current;
+    }
+    level(song, local);
+    pausedAt.current = from + Math.max(0, Math.min(song.frames - 1, Math.floor(local * FPS)));
     return pausedAt.current;
-  }, [audio]);
+  }, [audio, level]);
+  const next = useRef(() => {});
 
   const seek = useCallback(
     (target: number) => {
@@ -41,12 +84,16 @@ export const usePlayer = (songs: Song[]) => {
       const next = Math.max(0, Math.min(totalFrames(list) - 1, Math.round(target)));
       const { index, from } = songAt(list, next);
       const wasPlaying = !audio.paused;
+      const sameFile = file.current === list[index].blob;
       load(list[index]);
-      audio.currentTime = (next - from) / FPS;
+      const at = (list[index].start ?? 0) + (next - from) / FPS;
+      // Going on into the next piece of the same file: no jump, so no gap in the sound.
+      if (!sameFile || Math.abs(audio.currentTime - at) > 0.15) audio.currentTime = at;
+      level(list[index], (next - from) / FPS);
       pausedAt.current = next;
       if (wasPlaying) audio.play().catch(() => setPlaying(false));
     },
-    [audio, load],
+    [audio, load, level],
   );
 
   const pause = useCallback(() => {
@@ -59,13 +106,14 @@ export const usePlayer = (songs: Song[]) => {
     if (!audio.paused) return pause();
     const list = songsRef.current;
     if (!list.length) return;
+    wire();
     const atEnd = pausedAt.current >= totalFrames(list) - 2;
     seek(atEnd ? 0 : pausedAt.current);
     audio
       .play()
       .then(() => setPlaying(true))
       .catch(() => setPlaying(false));
-  }, [audio, pause, seek]);
+  }, [audio, pause, seek, wire]);
 
   useEffect(() => {
     const ended = () => {
@@ -75,13 +123,21 @@ export const usePlayer = (songs: Song[]) => {
         seek(totalFrames(list.slice(0, next)));
         audio.play().catch(() => setPlaying(false));
       } else {
+        audio.pause(); // a last piece stops here, though its file goes on
         pausedAt.current = Math.max(0, totalFrames(list) - 1);
         setPlaying(false);
       }
     };
+    next.current = ended;
+    // A piece ends while the file goes on: checked here too, when nothing asks for the frame.
+    const tick = () => frame();
     audio.addEventListener("ended", ended);
-    return () => audio.removeEventListener("ended", ended);
-  }, [audio, seek]);
+    audio.addEventListener("timeupdate", tick);
+    return () => {
+      audio.removeEventListener("ended", ended);
+      audio.removeEventListener("timeupdate", tick);
+    };
+  }, [audio, seek, frame]);
 
   // Keep playing the same song when the list around it changes.
   useEffect(() => {

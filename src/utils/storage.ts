@@ -76,12 +76,36 @@ const run = async <T>(
   }
 };
 
-export const saveSong = (song: Song) => run("readwrite", (s) => s.put(song, `song:${song.id}`));
+/** A song; the pieces of one long file keep that file once, under "audio:<source>", not in each piece. */
+export const saveSong = async (song: Song) => {
+  if (!song.source) return run("readwrite", (s) => s.put(song, `song:${song.id}`));
+  const key = `audio:${song.source}`;
+  const has = await run<IDBValidKey | undefined>("readonly", (s) => s.getKey(key));
+  if (!has) await run("readwrite", (s) => s.put(song.blob, key));
+  return run("readwrite", (s) => s.put({ ...song, blob: undefined }, `song:${song.id}`));
+};
+/** The shared files of cut songs, read once: the pieces of one file get the same Blob. */
+const shared = new Map<string, Promise<Blob | undefined | null>>();
+const sharedFile = (source: string) => {
+  if (!shared.has(source))
+    shared.set(
+      source,
+      run<Blob | undefined>("readonly", (s) => s.get(`audio:${source}`)),
+    );
+  return shared.get(source)!;
+};
 export const savePhoto = (blob: Blob) => run("readwrite", (s) => s.put(blob, "photo"));
 export const loadPhoto = () => run<Blob | undefined>("readonly", (s) => s.get("photo"));
 /** The photo and the logo of the thumbnail maker; null takes the picture away. */
 /** "photo:<design>" is the own photo of one template design. */
-type PictureKey = "thumb-photo" | "thumb-logo" | "band-photo" | `photo:${string}` | `el:${string}`;
+type PictureKey =
+  | "thumb-photo"
+  | "thumb-logo"
+  | "band-photo"
+  | `photo:${string}`
+  | `el:${string}`
+  | `back:${string}`
+  | `panel:${string}`;
 export const savePicture = async (key: PictureKey, blob: Blob | null) => {
   if (blob) await run("readwrite", (s) => s.put(blob, key));
   else await run("readwrite", (s) => s.delete(key));
@@ -112,7 +136,12 @@ export const loadSongs = async (design: string): Promise<Song[] | null> => {
   const songs = await Promise.all(
     order.map(async ({ id, title }) => {
       const song = await run<Song | undefined>("readonly", (s) => s.get(`song:${id}`));
-      return song ? { ...song, title } : null;
+      if (!song) return null;
+      if (song.source && !song.blob) {
+        const blob = await sharedFile(song.source);
+        return blob ? { ...song, blob, title } : null;
+      }
+      return { ...song, title };
     }),
   );
   return songs.filter((song) => song !== null);
@@ -125,7 +154,14 @@ export const pruneSongs = async () => {
     const order = await run<Order | undefined>("readonly", (s) => s.get(key));
     for (const { id } of order ?? []) keep.add(`song:${id}`);
   }
+  // The shared files of cut songs stay while a piece of them is kept.
+  const sources = new Set<string>();
+  for (const key of keep) {
+    const song = await run<Song | undefined>("readonly", (s) => s.get(key));
+    if (song?.source) sources.add(`audio:${song.source}`);
+  }
   for (const key of keys) {
     if (key.startsWith("song:") && !keep.has(key)) await run("readwrite", (s) => s.delete(key));
+    if (key.startsWith("audio:") && !sources.has(key)) await run("readwrite", (s) => s.delete(key));
   }
 };

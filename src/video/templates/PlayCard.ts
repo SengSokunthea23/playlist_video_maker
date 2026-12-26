@@ -9,6 +9,7 @@ import type {
   Gradient,
   GradientStop,
   Look,
+  PanelImage,
   TextStyle,
   TrackLayer,
   Typography,
@@ -381,6 +382,66 @@ const innerShadows = (ctx: Ctx, rect: Rect, effects: Effect[]) => {
 
 /** Fine grain, made once and laid over a layer as a repeating pattern. */
 let grain: HTMLCanvasElement | undefined;
+type Pic = CanvasImageSource & { width: number; height: number };
+/** One repeat of a pattern, in canvas pixels, kept while its settings stay the same. */
+let tileCache: { key: unknown[]; cell: HTMLCanvasElement } | null = null;
+/**
+ * A picture as a fill of a card, inside its rounded corners: covering it, shown whole, or
+ * repeated as tiles in a grid or as bricks, with space between, as a design tool's image fill.
+ */
+export const imageFill = (ctx: Ctx, rect: Rect, picture: Pic, fill: PanelImage) => {
+  const ax = fill.alignX ?? 0.5;
+  const ay = fill.alignY ?? 0.5;
+  ctx.save();
+  box(ctx, rect.x, rect.y, rect.w, rect.h, RADIUS);
+  ctx.clip();
+  ctx.globalAlpha = clamp(fill.opacity ?? 1);
+  ctx.globalCompositeOperation = fill.blend ?? "source-over";
+  ctx.imageSmoothingQuality = "high";
+  if (fill.mode !== "tile") {
+    const z = (fill.mode === "fit" ? Math.min : Math.max)(rect.w / picture.width, rect.h / picture.height);
+    const w = picture.width * z;
+    const h = picture.height * z;
+    ctx.drawImage(picture, rect.x + (rect.w - w) * ax, rect.y + (rect.h - h) * ay, w, h);
+  } else {
+    const a = ctx.getTransform().a || 1;
+    const tw = Math.max(2, (rect.w * (fill.scale ?? 10)) / 100);
+    const th = (tw * picture.height) / picture.width;
+    const stepX = tw * (1 + (fill.spacingX ?? 0) / 100);
+    const stepY = th * (1 + (fill.spacingY ?? 0) / 100);
+    const brick = fill.tile === "brick";
+    const down = fill.direction === "v";
+    const key = [picture, tw, stepX, stepY, brick, down, a];
+    if (!tileCache || key.some((v, i) => v !== tileCache!.key[i])) {
+      const cw = (brick && down ? stepX * 2 : stepX) * a;
+      const ch = (brick && !down ? stepY * 2 : stepY) * a;
+      const cell = canvas(Math.max(1, Math.round(cw)), Math.max(1, Math.round(ch)));
+      const g = cell.getContext("2d")!;
+      g.imageSmoothingQuality = "high";
+      g.scale(cell.width / (cw / a), cell.height / (ch / a));
+      const put = (x: number, y: number) => g.drawImage(picture, x, y, tw, th);
+      put(0, 0);
+      if (brick && !down) {
+        put(stepX / 2, stepY);
+        put(stepX / 2 - stepX, stepY);
+      } else if (brick) {
+        put(stepX, stepY / 2);
+        put(stepX, stepY / 2 - stepY);
+      }
+      tileCache = { key, cell };
+    }
+    const pattern = ctx.createPattern(tileCache.cell, "repeat");
+    if (pattern) {
+      const ox = rect.x + (rect.w - tw) * ax;
+      const oy = rect.y + (rect.h - th) * ay;
+      pattern.setTransform(new DOMMatrix().translate(ox, oy).scale(1 / a));
+      ctx.fillStyle = pattern;
+      ctx.fillRect(rect.x, rect.y, rect.w, rect.h);
+    }
+  }
+  ctx.restore();
+};
+
 const noise = (ctx: Ctx, rect: Rect, effects: Effect[]) => {
   for (const e of effects.filter((e) => e.type === "noise")) {
     if (!grain) {
@@ -698,7 +759,9 @@ export const drawPlayStatic = (ctx: Ctx, { scene, index, change, soft, theme, ti
 
   // Panel, columns 10–22. "Song list background": glass, solid or none.
   const panelM = motion("panel");
-  if (look.panel !== "clear" && !hidden.has("panel") && panelM.alpha > 0) {
+  const panelPic = look.panelImage && scene.panelPicture;
+  const clear = look.panel === "clear";
+  if ((!clear || panelPic) && !hidden.has("panel") && panelM.alpha > 0) {
     ctx.save();
     applyMotion(ctx, panelM, PANEL);
     const panelFx = effectsOf(look, "panel");
@@ -707,7 +770,9 @@ export const drawPlayStatic = (ctx: Ctx, { scene, index, change, soft, theme, ti
     const panes = glassOf(ctx, soft, panelFx);
     dropShadows(ctx, PANEL, panelFx);
     for (const pane of panes) glassRect(ctx, PANEL, pane);
-    if (panes.length) {
+    if (clear) {
+      // No fill of its own: only the picture.
+    } else if (panes.length) {
       ctx.fillStyle = look.panel === "solid" ? "rgba(18,12,16,0.55)" : "rgba(10,6,10,0.22)";
       box(ctx, PANEL.x, PANEL.y, PANEL.w, PANEL.h, RADIUS);
       ctx.fill();
@@ -734,6 +799,7 @@ export const drawPlayStatic = (ctx: Ctx, { scene, index, change, soft, theme, ti
       ctx.fillRect(PANEL.x, PANEL.y, PANEL.w, PANEL.h);
       ctx.restore();
     }
+    if (panelPic && look.panelImage) imageFill(ctx, PANEL, panelPic, look.panelImage);
     innerShadows(ctx, PANEL, panelFx);
     noise(ctx, PANEL, panelFx);
     ctx.restore();

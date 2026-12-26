@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { FPS, analyse, clock } from "./video/audio";
+import { BANDS, FPS, analyse, clock } from "./video/audio";
 import { ExportDialog } from "./components/ExportDialog";
 import { ShortPanel } from "./components/ShortPanel";
 import { GradientEditor } from "./components/GradientEditor";
 import { LayerTree, type LayerNode } from "./components/LayerTree";
-import { Timeline } from "./components/Timeline";
+import { TimeField, Timeline, type Track } from "./components/Timeline";
 import { ThumbnailDialog } from "./components/ThumbnailDialog";
 import { Field, Group, HexInput, NumberField, Options, Slider, TextRow } from "./components/controls";
 import { EffectsPanel } from "./components/EffectsPanel";
 import { ElementPanel } from "./components/ElementPanel";
+import { AudioPanel } from "./components/AudioPanel";
+import { BackgroundPanel } from "./components/BackgroundPanel";
+import { PanelImagePanel } from "./components/PanelImagePanel";
 import { SHAPES, Toolbar, type Tool } from "./components/Toolbar";
 import { type Handle, elementAt, resized, textHeight } from "./video/elements";
 import { family } from "./utils/draw";
@@ -52,7 +55,6 @@ import { usePlayer } from "./hooks/usePlayer";
 import { PLAY_GRID, area } from "./video/grid";
 import { autoOf, playLayers, typeOf } from "./video/templates/PlayCard";
 import { tracksOf } from "./video/clips";
-import type { Track } from "./components/Timeline";
 
 /** Each layer's track on the timeline: its name in Play Card and the colour of its clip. */
 const TRACK_INFO: Record<TrackLayer, [string, string]> = {
@@ -379,11 +381,41 @@ export const App = () => {
       setLists((all) => ({ ...all, [d]: typeof next === "function" ? next(all[d] ?? []) : next })),
     [],
   );
+  const listsNow = useRef(lists);
+  listsNow.current = lists;
   /** Changes the songs of the template in use. */
   const setSongs = useCallback(
     (next: Song[] | ((list: Song[]) => Song[])) => setSongsIn(designRef.current, next),
     [setSongsIn],
   );
+  /**
+   * Undo and redo for the song list (cuts, names, removals, order), as in a video editor. Each
+   * template keeps its own steps, so undoing in one never changes another.
+   */
+  const history = useRef<Record<string, { undo: Song[][]; redo: Song[][] }>>({});
+  const [, setSteps] = useState(0);
+  const stepsOf = (d: string) => (history.current[d] ??= { undo: [], redo: [] });
+  /** Keeps the list as it is now, before a change, so the change can be undone. */
+  const remember = () => {
+    const steps = stepsOf(designRef.current);
+    // The same list twice is one step: nothing changed between them.
+    if (steps.undo[steps.undo.length - 1] === listsNow.current[designRef.current]) return;
+    steps.undo.push(listsNow.current[designRef.current] ?? []);
+    if (steps.undo.length > 50) steps.undo.shift();
+    steps.redo = [];
+    setSteps((n) => n + 1);
+  };
+  const stepBack = (redo: boolean) => {
+    const d = designRef.current;
+    const steps = stepsOf(d);
+    const [from, to] = redo ? [steps.redo, steps.undo] : [steps.undo, steps.redo];
+    const list = from.pop();
+    if (!list) return;
+    to.push(listsNow.current[d] ?? []);
+    setSongsIn(d, list);
+    setNotice(null);
+    setSteps((n) => n + 1);
+  };
   const ownPhoto = designPhotos[design] ?? null;
   const shownPhoto = ownPhoto ?? photo;
   /** The crop of a design's photo: each design has its own, so moving one photo moves no other. */
@@ -392,6 +424,13 @@ export const App = () => {
   const [photos, setPhotos] = useState<Record<string, ImageBitmap>>({});
   /** Play Card: your own picture behind the playing song in the list. */
   const [band, setBand] = useState<ImageBitmap | null>(null);
+  /** Play Card: each template's own background picture, by design. */
+  const [backdrops, setBackdrops] = useState<Record<string, ImageBitmap>>({});
+  /** Play Card: songs' own background pictures, by song id. */
+  const [songBacks, setSongBacks] = useState<Record<string, ImageBitmap>>({});
+  const checkedBacks = useRef(new Set<string>());
+  /** Play Card: each template's own picture for the panel's image fill, by design. */
+  const [panelPics, setPanelPics] = useState<Record<string, ImageBitmap>>({});
   const [mine, setMine] = useState<Template[]>(storage.loadTemplates);
   const [leftTab, setLeftTab] = useState<LeftTab>("Templates");
   const [chosenTab, setTab] = useState<Tab>("Design");
@@ -431,6 +470,8 @@ export const App = () => {
   const [activeNode, setActiveNode] = useState("page");
   /** Templates without a layers panel: the track picked on the timeline, for its animation settings. */
   const [pickedTrack, setPickedTrack] = useState<TrackLayer | null>(null);
+  /** The song picked on the timeline's audio track. */
+  const [selSong, setSelSong] = useState<string | null>(null);
   // Elements you draw with the toolbar: the tool in hand, the element picked, and their pictures.
   const [tool, setTool] = useState<Tool>("move");
   const [selEl, setSelEl] = useState<string | null>(null);
@@ -579,6 +620,7 @@ export const App = () => {
     shownDesign.current = design;
     player.seek(0);
     setPickedTrack(null);
+    setSelSong(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [design]);
 
@@ -588,9 +630,19 @@ export const App = () => {
   const scene = useMemo(
     () =>
       shownPhoto
-        ? { settings: sceneSettings, songs, photo: shownPhoto, photos, band: band ?? undefined, pictures: elPics }
+        ? {
+            settings: sceneSettings,
+            songs,
+            photo: shownPhoto,
+            photos,
+            band: band ?? undefined,
+            backdrop: backdrops[design],
+            backdrops: songBacks,
+            panelPicture: panelPics[design],
+            pictures: elPics,
+          }
         : null,
-    [sceneSettings, songs, shownPhoto, photos, band, elPics],
+    [sceneSettings, songs, shownPhoto, photos, band, backdrops, songBacks, panelPics, design, elPics],
   );
 
   useEffect(() => {
@@ -640,6 +692,104 @@ export const App = () => {
     };
   }, []);
 
+  useEffect(() => {
+    let live = true;
+    void Promise.all(
+      DESIGNS.map(async (d) => {
+        const blob = await storage.loadPicture(`back:${d}`);
+        return [d, blob ? await openPhoto(blob).catch(() => null) : null] as const;
+      }),
+    ).then((list) => {
+      const own: Record<string, ImageBitmap> = {};
+      for (const [d, bitmap] of list) if (bitmap) own[d] = bitmap;
+      if (live) setBackdrops(own);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+  useEffect(() => {
+    let live = true;
+    void Promise.all(
+      DESIGNS.map(async (d) => {
+        const blob = await storage.loadPicture(`panel:${d}`);
+        return [d, blob ? await openPhoto(blob).catch(() => null) : null] as const;
+      }),
+    ).then((list) => {
+      const own: Record<string, ImageBitmap> = {};
+      for (const [d, bitmap] of list) if (bitmap) own[d] = bitmap;
+      if (live) setPanelPics(own);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+  /** Gives this template's panel a picture for its image fill, or null to take it away. */
+  const setPanelPic = async (file: File | null) => {
+    const d = designRef.current;
+    if (!file) {
+      setPanelPics(({ [d]: _gone, ...rest }) => rest);
+      void storage.savePicture(`panel:${d}`, null);
+      return;
+    }
+    try {
+      const bitmap = await openPhoto(file);
+      setPanelPics((all) => ({ ...all, [d]: bitmap }));
+      void storage.savePicture(`panel:${d}`, file);
+    } catch {
+      setNotice({ text: `${file.name} could not be opened as a picture.` });
+    }
+  };
+  // Songs' own background pictures, read once for each song as it shows up in a list.
+  useEffect(() => {
+    if (!ready) return;
+    const ids = Object.values(lists)
+      .flat()
+      .map((s) => s.id)
+      .filter((id) => !checkedBacks.current.has(id));
+    if (!ids.length) return;
+    for (const id of ids) checkedBacks.current.add(id);
+    void Promise.all(
+      ids.map(async (id) => {
+        const blob = await storage.loadPicture(`back:song:${id}`);
+        return [id, blob ? await openPhoto(blob).catch(() => null) : null] as const;
+      }),
+    ).then((list) => {
+      const found = list.filter((entry): entry is readonly [string, ImageBitmap] => entry[1] !== null);
+      if (found.length) setSongBacks((all) => ({ ...all, ...Object.fromEntries(found) }));
+    });
+  }, [lists, ready]);
+  /** Gives one song its own background picture, or null: the template's again. */
+  const setSongBack = async (id: string, file: File | null) => {
+    if (!file) {
+      setSongBacks(({ [id]: _gone, ...rest }) => rest);
+      void storage.savePicture(`back:song:${id}`, null);
+      return;
+    }
+    try {
+      const bitmap = await openPhoto(file);
+      setSongBacks((all) => ({ ...all, [id]: bitmap }));
+      void storage.savePicture(`back:song:${id}`, file);
+    } catch {
+      setNotice({ text: `${file.name} could not be opened as a picture.` });
+    }
+  };
+  /** Gives this template's background its own picture, or null: the photo, blurred, again. */
+  const setBackdrop = async (file: File | null) => {
+    const d = designRef.current;
+    if (!file) {
+      setBackdrops(({ [d]: _gone, ...rest }) => rest);
+      void storage.savePicture(`back:${d}`, null);
+      return;
+    }
+    try {
+      const bitmap = await openPhoto(file);
+      setBackdrops((all) => ({ ...all, [d]: bitmap }));
+      void storage.savePicture(`back:${d}`, file);
+    } catch {
+      setNotice({ text: `${file.name} could not be opened as a picture.` });
+    }
+  };
   const setBandPhoto = async (file: File | null) => {
     if (!file) {
       setBand(null);
@@ -730,12 +880,83 @@ export const App = () => {
     setNotice(failed.length ? { text: `Could not read: ${failed.join(", ")}` } : null);
   }, []);
 
-  const move = (index: number, by: number) =>
+  /** Puts the song at `from` at `to` in the list. */
+  const moveTo = (from: number, to: number) => {
+    if (from === to) return;
+    remember();
+    setSongs((list) => {
+      const next = [...list];
+      next.splice(to, 0, ...next.splice(from, 1));
+      return next;
+    });
+  };
+  /**
+   * Dragging a song up or down the list by its row: the row follows the pointer and the others
+   * make room, as in a design tool's layers; it is put there when let go.
+   */
+  const songList = useRef<HTMLOListElement>(null);
+  const [songDrag, setSongDrag] = useState<{
+    from: number;
+    to: number;
+    startY: number;
+    dy: number;
+    mids: number[];
+    step: number;
+    moved: boolean;
+  } | null>(null);
+  const startSongDrag = (event: React.PointerEvent<HTMLLIElement>, index: number) => {
+    const target = event.target as Element;
+    if (event.button !== 0 || target.closest("input, button, label")) return;
+    const items = [...(songList.current?.children ?? [])] as HTMLElement[];
+    const rects = items.map((li) => li.getBoundingClientRect());
+    const step = rects.length > 1 ? rects[1].top - rects[0].top : (rects[0]?.height ?? 48);
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // A pointer the browser no longer tracks cannot be captured.
+    }
+    setSongDrag({
+      from: index,
+      to: index,
+      startY: event.clientY,
+      dy: 0,
+      mids: rects.map((r) => r.top + r.height / 2),
+      step,
+      moved: false,
+    });
+  };
+  const dragSong = (event: React.PointerEvent) => {
+    setSongDrag((d) => {
+      if (!d) return d;
+      const dy = event.clientY - d.startY;
+      if (!d.moved && Math.abs(dy) < 4) return d;
+      // Where the dragged row's middle is now: after every other row whose middle it has passed.
+      const y = d.mids[d.from] + dy;
+      const to = d.mids.filter((mid, i) => i !== d.from && mid < y).length;
+      return { ...d, dy, to, moved: true };
+    });
+  };
+  const endSongDrag = () => {
+    if (songDrag?.moved) moveTo(songDrag.from, songDrag.to);
+    setSongDrag(null);
+  };
+  /** How far a row moves aside while another is dragged past it. */
+  const shiftOf = (i: number) => {
+    const d = songDrag;
+    if (!d?.moved) return 0;
+    if (i === d.from) return d.dy;
+    if (d.from < d.to && i > d.from && i <= d.to) return -d.step;
+    if (d.to < d.from && i >= d.to && i < d.from) return d.step;
+    return 0;
+  };
+  const move = (index: number, by: number) => {
+    remember();
     setSongs((list) => {
       const next = [...list];
       next.splice(index + by, 0, ...next.splice(index, 1));
       return next;
     });
+  };
   /** Gives one song its own background photo, or takes it away again when `file` is null. */
   const setSongPhoto = async (song: Song, file: File | null) => {
     try {
@@ -754,7 +975,10 @@ export const App = () => {
     }
   };
   /** Changes one song's own settings; the file is saved once the changes stop. */
-  const patchSong = (id: string, change: Partial<Pick<Song, "frame" | "dim" | "look" | "words">>) => {
+  const patchSong = (
+    id: string,
+    change: Partial<Pick<Song, "frame" | "dim" | "look" | "words" | "volume" | "fadeIn" | "fadeOut">>,
+  ) => {
     setSongs((list) => list.map((s) => (s.id === id ? { ...s, ...change } : s)));
     clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(() => {
@@ -781,7 +1005,96 @@ export const App = () => {
       text: `Copied ${copies.length} songs from ${designName(from)}. Changing them here changes only this template.`,
     });
   };
+  /**
+   * Cuts the song under the playhead in two there, as a razor does in a video editor: two songs
+   * of the list, each with its own name, sharing the one file. A long mix becomes its songs.
+   */
+  const cutSong = () => {
+    if (!songs.length) return;
+    const { index, from } = songAt(songs, position);
+    const song = songs[index];
+    const at = position - from;
+    if (at < FPS || song.frames - at < FPS) {
+      setNotice({ text: "Move the playhead at least 1 second inside a song, then cut it there." });
+      return;
+    }
+    const demo = song.id.startsWith("demo-");
+    const stamp = Date.now().toString(36);
+    const source = song.source ?? `src-${song.id}`;
+    const start = song.start ?? 0;
+    const piece = (n: string, first: number, frames: number, title: string): Song => ({
+      ...song,
+      id: demo ? `${song.id}-${stamp}${n}` : `${stamp}-${n}`,
+      title,
+      source,
+      start: start + first / FPS,
+      frames,
+      levels: song.levels.slice(first * BANDS, (first + frames) * BANDS),
+    });
+    const a = piece("a", 0, at, song.title);
+    const b = piece("b", at, song.frames - at, `${song.title} (${index + 2})`);
+    if (!demo) {
+      void storage.saveSong(a).then(() => storage.saveSong(b));
+    }
+    setPhotos((all) => (all[song.id] ? { ...all, [a.id]: all[song.id], [b.id]: all[song.id] } : all));
+    // Both pieces keep the song's own background picture.
+    if (songBacks[song.id]) {
+      setSongBacks((all) => ({ ...all, [a.id]: all[song.id], [b.id]: all[song.id] }));
+      checkedBacks.current.add(a.id).add(b.id);
+      void storage.loadPicture(`back:song:${song.id}`).then((blob) => {
+        if (!blob) return;
+        void storage.savePicture(`back:song:${a.id}`, blob);
+        void storage.savePicture(`back:song:${b.id}`, blob);
+      });
+    }
+    remember();
+    setSongs((list) => list.flatMap((s) => (s.id === song.id ? [a, b] : [s])));
+    // No message over the timeline: Undo is beside Cut, and Ctrl + Z.
+    setNotice(null);
+  };
+  /**
+   * Takes away the part of the song under the playhead before it (left) or after it (right),
+   * as Delete left / Delete right do in a video editor. The file stays; the song plays less of it.
+   */
+  const trimSong = (side: "left" | "right") => {
+    if (!songs.length) return;
+    const { index, from } = songAt(songs, position);
+    const song = songs[index];
+    const at = position - from;
+    const keep = side === "left" ? song.frames - at : at;
+    if (keep < FPS || at < 1) {
+      setNotice({ text: "Move the playhead inside the song, at least 1 second from its ends." });
+      return;
+    }
+    const first = side === "left" ? at : 0;
+    const trimmed: Song = {
+      ...song,
+      source: song.source ?? `src-${song.id}`,
+      start: (song.start ?? 0) + first / FPS,
+      frames: keep,
+      levels: song.levels.slice(first * BANDS, (first + keep) * BANDS),
+    };
+    if (!song.id.startsWith("demo-")) void storage.saveSong(trimmed);
+    remember();
+    setSongs((list) => list.map((s) => (s.id === song.id ? trimmed : s)));
+    setNotice(null);
+    // The playhead stays on the same moment of the music, now the song's start.
+    if (side === "left") player.seek(from);
+  };
+  /** Takes the song picked on the timeline out of the list; Undo brings it back. */
+  const deleteSelSong = () => {
+    if (!selSong || !songs.some((s) => s.id === selSong)) return;
+    remember();
+    setSongs((list) => list.filter((s) => s.id !== selSong));
+    setSelSong(null);
+    setNotice(null);
+  };
+  const renameSong = (id: string, title: string) => {
+    remember();
+    setSongs((list) => list.map((s) => (s.id === id ? { ...s, title } : s)));
+  };
   const remove = (song: Song, index: number) => {
+    remember();
     setSongs((list) => list.filter((s) => s.id !== song.id));
     setNotice({
       text: `Removed ${song.title}`,
@@ -814,6 +1127,8 @@ export const App = () => {
   };
 
   const current = songs.length ? songAt(songs, position).index : -1;
+  /** The song picked on the timeline, whose sound the right panel then shows. */
+  const pickedSong = selSong ? (songs.find((s) => s.id === selSong) ?? null) : null;
   const demo = songs.some((song) => song.id.startsWith("demo-"));
   const theme = themeOf(look);
 
@@ -847,6 +1162,7 @@ export const App = () => {
   /** Selects a node of the layers panel: its settings on the right, and its text in the Text tab. */
   const pick = (id: string) => {
     setSelEl(null);
+    setSelSong(null);
     selectLayer(selOf(id));
     setActiveNode(id);
     if (id === "credit") setLayer("credit");
@@ -1084,6 +1400,11 @@ export const App = () => {
       return;
     const key = event.key.toLowerCase();
     const mod = event.ctrlKey || event.metaKey;
+    if (mod && (key === "z" || key === "y")) {
+      event.preventDefault();
+      stepBack(key === "y" || event.shiftKey);
+      return;
+    }
     if (mod && event.shiftKey && key === "k") {
       event.preventDefault();
       imageInput.current?.click();
@@ -1113,9 +1434,23 @@ export const App = () => {
     if (event.key === "Escape") {
       setTool("move");
       setSelEl(null);
+      setSelSong(null);
       return;
     }
     if (mod) return;
+    if (key === "s") {
+      cutSong();
+      return;
+    }
+    if (key === "q" || key === "w") {
+      trimSong(key === "q" ? "left" : "right");
+      return;
+    }
+    if ((event.key === "Delete" || event.key === "Backspace") && selSong) {
+      event.preventDefault();
+      deleteSelSong();
+      return;
+    }
     const next = ({ v: "move", r: "rect", o: "ellipse", l: "line", t: "text" } as Record<string, Tool>)[key];
     if (next) setTool(next);
   };
@@ -1130,8 +1465,7 @@ export const App = () => {
   /** A layer renamed in place in the layers panel: a song, the title, the line below it or an element. */
   const renameNode = (node: LayerNode, text: string) => {
     if (node.id.startsWith("song-")) {
-      const id = node.id.slice(5);
-      setSongs((list) => list.map((s) => (s.id === id ? { ...s, title: text } : s)));
+      renameSong(node.id.slice(5), text);
     } else if (node.id === "title") editWords({ title: text });
     else if (node.id === "credit") editWords({ subtitle: text });
     else if (node.id.startsWith("el:") && text.trim()) patchEl(node.id.slice(3), { name: text.trim() });
@@ -1208,7 +1542,7 @@ export const App = () => {
   };
   const activeName = findNode(layerNodes)?.name ?? "Page";
   /** A settings section of the Design tab: always, or only for its layer when editing layer by layer. */
-  const show = (part: EffectLayer | null) => !layered || sel === part;
+  const show = (part: EffectLayer | null) => !layered || (activeNode !== "background" && sel === part);
   /** The Play Card layer under a point of the preview, front layers first. */
   const layerAt = (target: HTMLElement, clientX: number, clientY: number): EffectLayer | "credit" | null => {
     const rect = target.getBoundingClientRect();
@@ -1526,9 +1860,27 @@ export const App = () => {
                   </label>
                 )}
                 {songs.length === 0 && <p className="empty">No songs yet. Add a few to start your playlist video.</p>}
-                <ol className="songs">
+                <ol className={`songs${songDrag?.moved ? " sorting" : ""}`} ref={songList}>
                   {songs.map((song, i) => (
-                    <li key={song.id} className={i === current ? "on" : ""}>
+                    <li
+                      key={song.id}
+                      className={`${i === current ? "on" : ""}${songDrag?.moved && songDrag.from === i ? " dragging" : ""}`}
+                      style={shiftOf(i) ? { transform: `translateY(${shiftOf(i)}px)` } : undefined}
+                      onPointerDown={(event) => startSongDrag(event, i)}
+                      onPointerMove={dragSong}
+                      onPointerUp={endSongDrag}
+                      onPointerCancel={() => setSongDrag(null)}
+                    >
+                      <span className="grip" title="Drag up or down to move this song" aria-hidden="true">
+                        <svg viewBox="0 0 10 16">
+                          <circle cx="3" cy="3" r="1.3" />
+                          <circle cx="7" cy="3" r="1.3" />
+                          <circle cx="3" cy="8" r="1.3" />
+                          <circle cx="7" cy="8" r="1.3" />
+                          <circle cx="3" cy="13" r="1.3" />
+                          <circle cx="7" cy="13" r="1.3" />
+                        </svg>
+                      </span>
                       <button
                         type="button"
                         className="cover"
@@ -1937,11 +2289,32 @@ export const App = () => {
                   >
                     <Icon name={playing ? "pause" : "play"} />
                   </button>
-                  <output>
-                    {clock(Math.floor(position / FPS))} / {clock(total / FPS)}
-                  </output>
+                  <TimeField
+                    seconds={position / FPS}
+                    total={total / FPS}
+                    onSeek={(sec) => {
+                      shortEnd.current = null;
+                      player.seek(Math.round(sec * FPS));
+                    }}
+                  />
                 </>
               }
+              onCut={cutSong}
+              onTrim={trimSong}
+              selected={selSong}
+              onSelect={(id) => {
+                setSelSong(id);
+                if (id) {
+                  setSelEl(null);
+                  setTab("Design");
+                }
+              }}
+              onDelete={deleteSelSong}
+              canUndo={stepsOf(design).undo.length > 0}
+              canRedo={stepsOf(design).redo.length > 0}
+              onUndo={() => stepBack(false)}
+              onRedo={() => stepBack(true)}
+              onRename={renameSong}
               tracks={tracks}
               picked={activeTrack}
               onPick={(id) => {
@@ -2325,7 +2698,15 @@ export const App = () => {
                 onClose={() => setSelEl(null)}
               />
             )}
-            {tab === "Design" && !selElement && (
+            {tab === "Design" && !selElement && pickedSong && (
+              <AudioPanel
+                song={pickedSong}
+                onStart={remember}
+                onChange={(change) => patchSong(pickedSong.id, change)}
+                onClose={() => setSelSong(null)}
+              />
+            )}
+            {tab === "Design" && !selElement && !pickedSong && (
               <>
                 {scopeBar}
                 {layered && (
@@ -2347,6 +2728,23 @@ export const App = () => {
                       <p className="hint small">Click a card in the preview, or a layer in Layers, to edit it.</p>
                     )}
                   </div>
+                )}
+                {layered && activeNode === "background" && (
+                  <BackgroundPanel
+                    fit={vlook.back}
+                    picture={(ownSong && songBacks[ownSong.id]) || backdrops[design] || null}
+                    photo={(ownSong && photos[ownSong.id]) || shownPhoto}
+                    song={ownSong && { title: ownSong.title, ownPicture: Boolean(songBacks[ownSong.id]) }}
+                    onStart={() => {}}
+                    onChange={(back) => {
+                      // One song set back: it follows all songs again, so the key is taken away.
+                      if (ownSong && !back) {
+                        const { back: _gone, ...rest } = ownSong.look ?? {};
+                        patchSong(ownSong.id, { look: rest });
+                      } else editLook({ back });
+                    }}
+                    onPicture={(file) => void (ownSong ? setSongBack(ownSong.id, file) : setBackdrop(file))}
+                  />
                 )}
                 {show("photo") && (
                   <Group title="Photo">
@@ -2686,6 +3084,16 @@ export const App = () => {
                     />
                   </Group>
                 )}
+                {layered && sel === "panel" && play && layout === "landscape" && (
+                  <Group title="Image">
+                    <PanelImagePanel
+                      fill={vlook.panelImage}
+                      picture={panelPics[design] ?? null}
+                      onChange={(panelImage) => editLook({ panelImage })}
+                      onPicture={(file) => void setPanelPic(file)}
+                    />
+                  </Group>
+                )}
                 {layered && (sel === "title" || sel === "list") && (
                   <Group title="Text">
                     <p className="hint small">
@@ -2983,6 +3391,7 @@ export const App = () => {
           photo={shownPhoto}
           photos={photos}
           songs={songs}
+          video={scene}
           onClose={() => setThumbnail(false)}
         />
       )}

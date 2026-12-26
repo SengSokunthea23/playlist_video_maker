@@ -57,10 +57,18 @@ export type Scene = {
   photos?: Record<string, Picture>;
   /** Play Card: a picture behind the playing song in the list. */
   band?: Picture;
+  /** Play Card: the background's own picture; without it the photo, blurred, is the background. */
+  backdrop?: Picture;
+  /** Play Card: songs' own background pictures, by song id, in place of the template's. */
+  backdrops?: Record<string, Picture>;
+  /** Play Card: the picture of the panel's image fill. */
+  panelPicture?: Picture;
   /** First frame of a short: it opens on its own song, without the move from the song before. */
   opening?: number;
   /** Pictures of the image elements you put on the video, by element id. */
   pictures?: Record<string, Picture>;
+  /** A still picture of the design (the thumbnail): every song in the list, none of them playing. */
+  still?: boolean;
 };
 
 export const sizeOf = (settings: Settings) =>
@@ -79,6 +87,7 @@ export const songAt = (songs: Song[], frame: number) => {
 
 export class Renderer {
   private base?: { key: unknown[]; image: HTMLCanvasElement; soft: HTMLCanvasElement };
+  private back?: { key: unknown[]; image: HTMLCanvasElement };
   private overlay?: { key: unknown[]; image: HTMLCanvasElement };
   private sprites = new Map<string, HTMLCanvasElement>();
   private coverFlow = new CoverFlow();
@@ -137,10 +146,13 @@ export class Renderer {
     const t = frame / FPS;
     const place = this.place(settings, songs.length);
     const cover = isCardRow(settings.look);
+    // A still picture shows no song playing: on the first song, before the list moves to it.
     const change =
-      index === 0 || (whole.opening ?? -1) >= from
-        ? 1
-        : 1 - (1 - clamp((frame - from) / FPS / (cover ? 0.9 : 0.5))) ** 3;
+      whole.still && !cover
+        ? 0
+        : index === 0 || (whole.opening ?? -1) >= from
+          ? 1
+          : 1 - (1 - clamp((frame - from) / FPS / (cover ? 0.9 : 0.5))) ** 3;
 
     // The player card template is 16:9 only; a 9:16 video keeps the classic layout.
     const card = settings.look.design === "card" && settings.layout === "landscape";
@@ -174,7 +186,7 @@ export class Renderer {
       this.coverFlow.drawBackground(ctx, flow);
     } else if (play || playTall) {
       ctx.setTransform(this.scale, 0, 0, this.scale, 0, 0);
-      const { soft } = this.photoLayer(scene, w, h, index);
+      const soft = play ? this.playBack(scene, w, h, index) : this.photoLayer(scene, w, h, index).soft;
       if (play) drawPlayBackground(ctx, soft);
       else if (album) drawAlbumBackground(ctx, soft);
       else drawPlayTallBackground(ctx, soft);
@@ -194,6 +206,9 @@ export class Renderer {
       scene.photo,
       scene.photos,
       scene.band,
+      scene.backdrop,
+      scene.backdrops,
+      scene.panelPicture,
       index,
       change,
       motionKey(settings.look, t, total),
@@ -212,7 +227,7 @@ export class Renderer {
         const { soft } = this.photoLayer(scene, w, h, index);
         drawCardStatic(paint, { scene, index, change, soft, theme, w, h, clip });
       } else if (play) {
-        const { soft } = this.photoLayer(scene, w, h, index);
+        const soft = this.playBack(scene, w, h, index);
         drawPlayStatic(paint, { scene, index, change, soft, theme, time: t, total });
       } else if (album) {
         const { soft } = this.photoLayer(scene, w, h, index);
@@ -395,6 +410,43 @@ export class Renderer {
   private scroll(place: ReturnType<Renderer["place"]>, index: number, change: number) {
     const at = (i: number) => clamp(i - 2, 0, place.count - place.visible);
     return (at(Math.max(0, index - 1)) * (1 - change) + at(index) * change) * place.rowH;
+  }
+
+  /**
+   * Play Card's background: the photo blurred, as it always was, or, once it is a layer of its
+   * own, its own picture or the photo, scaled, moved, turned and blurred as its settings say.
+   * Glass in front frosts this same picture.
+   */
+  private playBack(scene: Scene, w: number, h: number, index: number): HTMLCanvasElement {
+    const base = this.photoLayer(scene, w, h, index);
+    const fit = scene.settings.look.back;
+    const song = scene.songs[index];
+    const own = (song && scene.backdrops?.[song.id]) || scene.backdrop;
+    if (!fit && !own) return base.soft;
+    const key = [base, own, fit, this.scale];
+    if (this.back && key.every((value, i) => value === this.back!.key[i])) return this.back.image;
+    const f = { scale: 100, scaleY: 100, uniform: true, x: 0, y: 0, rotate: 0, blur: -1, ...fit };
+    const image = this.back?.image.width === w * this.scale ? this.back.image : canvas(w * this.scale, h * this.scale);
+    const ctx = image.getContext("2d")!;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = "#04080e";
+    ctx.fillRect(0, 0, image.width, image.height);
+    ctx.imageSmoothingQuality = "high";
+    ctx.setTransform(this.scale, 0, 0, this.scale, 0, 0);
+    ctx.translate(w / 2 + f.x, h / 2 + f.y);
+    ctx.rotate((f.rotate * Math.PI) / 180);
+    ctx.scale(f.scale / 100, (f.uniform ? f.scale : f.scaleY) / 100);
+    // Left to choose, the photo stays blurred as before and an own picture stays sharp.
+    const blurPx = f.blur < 0 ? (own ? 0 : -1) : f.blur;
+    if (blurPx > 0) ctx.filter = `blur(${blurPx * this.scale}px)`;
+    if (own) {
+      const z = Math.max(w / own.width, h / own.height);
+      ctx.drawImage(own, (-own.width * z) / 2, (-own.height * z) / 2, own.width * z, own.height * z);
+    } else ctx.drawImage(blurPx < 0 ? base.soft : base.image, -w / 2, -h / 2, w, h);
+    ctx.filter = "none";
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    this.back = { key, image };
+    return image;
   }
 
   private photoLayer(scene: Scene, w: number, h: number, index: number) {

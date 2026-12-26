@@ -30,13 +30,28 @@ type Props = {
   /** A clip moved or trimmed, in seconds. */
   onClip?: (id: TrackLayer, start: number, end: number) => void;
   onToggle?: (id: TrackLayer) => void;
+  /** Cuts the song under the playhead in two there. */
+  onCut?: () => void;
+  /** Undo and redo of the song list, and whether there is anything to undo or redo. */
+  onUndo?: () => void;
+  onRedo?: () => void;
+  canUndo?: boolean;
+  canRedo?: boolean;
+  /** A song named on its block (double-click). */
+  onRename?: (id: string, title: string) => void;
+  /** Takes away the part of the song under the playhead before it (left) or after it (right). */
+  onTrim?: (side: "left" | "right") => void;
+  /** The song picked on the audio track, and picking one; Delete takes it away. */
+  selected?: string | null;
+  onSelect?: (id: string | null) => void;
+  onDelete?: () => void;
 };
 
 const MAX_ZOOM = 24;
 /** Seconds moved by one notch of the mouse wheel. */
 const WHEEL_STEP = 5;
 /** Width of the track names on the left, in px; the same as --label in the styles. */
-const LABEL = 132;
+const LABEL = 160;
 /** Pointer distance, in px, that grabs the end of a clip, and that snaps to a song or the playhead. */
 const EDGE = 8;
 const SNAP = 6;
@@ -126,13 +141,36 @@ const SongBlock = ({
   now,
   colour,
   grow,
+  renaming,
+  onDone,
+  selected,
 }: {
   song: Song;
   n: number;
   now: boolean;
   colour: string;
   grow: number;
+  /** Its name is being typed in place. */
+  renaming?: boolean;
+  /** The name typed, or null when it was left as it was. */
+  onDone?: (title: string | null) => void;
+  /** Picked on the track, as a clip in a video editor. */
+  selected?: boolean;
 }) => {
+  const [draft, setDraft] = useState(song.title);
+  /** Keeps the name typed (or not), once: Enter and then leaving the box count as one. */
+  const done = useRef(false);
+  const finish = (keep: boolean) => {
+    if (done.current) return;
+    done.current = true;
+    onDone?.(keep && draft.trim() && draft !== song.title ? draft.trim() : null);
+  };
+  useEffect(() => {
+    if (renaming) {
+      setDraft(song.title);
+      done.current = false;
+    }
+  }, [renaming, song.title]);
   const box = useRef<HTMLElement>(null);
   const ref = useRef<HTMLCanvasElement>(null);
   const [width, setWidth] = useState(0);
@@ -170,12 +208,117 @@ const SongBlock = ({
     <i
       ref={box}
       title={`${n}. ${song.title} · ${clock(song.frames / FPS)}`}
-      className={`${now ? "now" : ""}${narrow ? " narrow" : ""}`.trim() || undefined}
+      className={`${now ? "now" : ""}${narrow ? " narrow" : ""}${selected ? " sel" : ""}`.trim() || undefined}
       style={{ flexGrow: grow, ...(now ? { background: colour } : {}) }}
     >
       <canvas ref={ref} className="tl-wave" aria-hidden="true" />
-      <span>{narrow ? n : song.title}</span>
+      {renaming ? (
+        <input
+          className="tl-rename"
+          type="text"
+          aria-label={`Name of song ${n}`}
+          value={draft}
+          autoFocus
+          onFocus={(event) => event.currentTarget.select()}
+          onPointerDown={(event) => event.stopPropagation()}
+          onChange={(event) => setDraft(event.target.value)}
+          onBlur={() => finish(true)}
+          onKeyDown={(event) => {
+            event.stopPropagation();
+            if (event.key === "Enter") finish(true);
+            else if (event.key === "Escape") finish(false);
+          }}
+        />
+      ) : (
+        <span>{narrow ? n : song.title}</span>
+      )}
     </i>
+  );
+};
+
+/** Seconds as h:mm:ss.t or mm:ss.t: tenths, to place the playhead closely. */
+const exact = (sec: number) => {
+  const t = Math.max(0, Math.floor(sec * 10) / 10);
+  const h = Math.floor(t / 3600);
+  const m = Math.floor((t % 3600) / 60);
+  const s = (t % 60).toFixed(1).padStart(4, "0");
+  return `${h ? `${h}:${String(m).padStart(2, "0")}` : String(m).padStart(2, "0")}:${s}`;
+};
+/** "1:02:03.5", "12:30", "90" or "4.5" as seconds; null when it is not a time. */
+const parseTime = (text: string) => {
+  const parts = text.trim().replace(",", ".").split(":");
+  if (!parts.length || parts.length > 3 || parts.some((p) => !/^\d*(\.\d*)?$/.test(p) || p === "" || p === "."))
+    return null;
+  return parts.reduce((sum, p) => sum * 60 + Number(p), 0);
+};
+
+/**
+ * Where the playhead is, as a time you can type, like the timecode of a video editor: type
+ * 12:30 (or 1:05:00, or 95) and press Enter to go there. ↑ / ↓ move it one second, Shift ten.
+ */
+export const TimeField = ({
+  seconds,
+  total,
+  onSeek,
+}: {
+  seconds: number;
+  total: number;
+  onSeek: (seconds: number) => void;
+}) => {
+  const [text, setText] = useState<string | null>(null);
+  const [wrong, setWrong] = useState(false);
+  const go = (sec: number) => onSeek(Math.max(0, Math.min(total, sec)));
+  const commit = () => {
+    if (text === null) return;
+    const sec = parseTime(text);
+    if (sec === null) {
+      setWrong(true);
+      return;
+    }
+    go(sec);
+    setText(null);
+    setWrong(false);
+  };
+  return (
+    <span className="timefield">
+      <input
+        type="text"
+        inputMode="decimal"
+        className={wrong ? "wrong" : undefined}
+        aria-label="Playhead time: type a time and press Enter"
+        title="Type a time (12:30, 1:05:00 or 95) and press Enter. ↑ ↓ move one second, Shift ten."
+        value={text ?? exact(seconds)}
+        size={exact(total).length}
+        onFocus={(event) => {
+          setText(exact(seconds));
+          requestAnimationFrame(() => event.target.select());
+        }}
+        onChange={(event) => {
+          setText(event.target.value);
+          setWrong(false);
+        }}
+        onBlur={() => {
+          setText(null);
+          setWrong(false);
+        }}
+        onKeyDown={(event) => {
+          event.stopPropagation();
+          if (event.key === "Enter") {
+            commit();
+            if (parseTime(text ?? "") !== null) event.currentTarget.blur();
+          } else if (event.key === "Escape") {
+            setText(null);
+            event.currentTarget.blur();
+          } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+            event.preventDefault();
+            const sec = seconds + (event.key === "ArrowUp" ? 1 : -1) * (event.shiftKey ? 10 : 1);
+            go(sec);
+            setText(exact(Math.max(0, Math.min(total, sec))));
+          }
+        }}
+      />
+      <span className="of">/ {clock(total)}</span>
+    </span>
   );
 };
 
@@ -202,7 +345,30 @@ export const Timeline = ({
   onPick,
   onClip,
   onToggle,
+  onCut,
+  onRename,
+  onUndo,
+  onRedo,
+  canUndo = false,
+  canRedo = false,
+  onTrim,
+  selected = null,
+  onSelect,
+  onDelete,
 }: Props) => {
+  /** Clips snap to the songs and the playhead while the magnet is on. */
+  const [magnet, setMagnet] = useState(true);
+  /** Locked tracks: their clips stay where they are. */
+  const [locked, setLocked] = useState<Set<TrackLayer>>(new Set());
+  const toggleLock = (id: TrackLayer) =>
+    setLocked((set) => {
+      const next = new Set(set);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  /** The song whose name is being typed on its block. */
+  const [renaming, setRenaming] = useState<string | null>(null);
   const view = useRef<HTMLDivElement>(null);
   const lane = useRef<HTMLDivElement>(null);
   const dragging = useRef(false);
@@ -321,6 +487,7 @@ export const Timeline = ({
     return at + s.frames;
   }, 0);
   const snap = (v: number) => {
+    if (!magnet) return Math.round(v * 100) / 100;
     const per = seconds / laneRect().width;
     const near = marks.find((m) => Math.abs(m - v) <= SNAP * per);
     return near ?? Math.round(v * 10) / 10;
@@ -357,6 +524,104 @@ export const Timeline = ({
       <div className="tl-bar">
         {lead}
         {tracks.length > 0 && <span className="tl-hint">Drag a clip to move it, or its ends to trim it</span>}
+        {onUndo && (
+          <div className="tl-history" role="group" aria-label="Undo and redo">
+            <button type="button" title="Undo (Ctrl + Z)" aria-label="Undo" disabled={!canUndo} onClick={onUndo}>
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M9 14 4 9l5-5" />
+                <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              title="Redo (Ctrl + Shift + Z)"
+              aria-label="Redo"
+              disabled={!canRedo}
+              onClick={onRedo}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="m15 14 5-5-5-5" />
+                <path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13" />
+              </svg>
+            </button>
+          </div>
+        )}
+        {onCut && (
+          <div className="tl-tools" role="group" aria-label="Song tools">
+            <button
+              type="button"
+              className="tl-cut"
+              title="Split: cut the song at the playhead into two songs (S)"
+              disabled={!songs.length}
+              onClick={onCut}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <circle cx="6" cy="6" r="3" />
+                <circle cx="6" cy="18" r="3" />
+                <path d="M8.1 8.1 20 20M8.1 15.9 20 4" />
+              </svg>
+              Cut
+            </button>
+            {onTrim && (
+              <>
+                <button
+                  type="button"
+                  aria-label="Delete left"
+                  title="Delete left: take away the part of the song before the playhead (Q)"
+                  disabled={!songs.length}
+                  onClick={() => onTrim("left")}
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M14 4v16M5 7h5v10H5" />
+                    <path d="M18 9l3 3-3 3" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  aria-label="Delete right"
+                  title="Delete right: take away the part of the song after the playhead (W)"
+                  disabled={!songs.length}
+                  onClick={() => onTrim("right")}
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M10 4v16M14 7h5v10h-5" />
+                    <path d="M6 9l-3 3 3 3" />
+                  </svg>
+                </button>
+              </>
+            )}
+            {onDelete && (
+              <button
+                type="button"
+                aria-label="Delete song"
+                title={
+                  selected
+                    ? "Delete the picked song (Delete)"
+                    : "Click a song on the A1 track to pick it, then delete it"
+                }
+                disabled={!selected}
+                onClick={onDelete}
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M4 7h16M9 7V4.5h6V7M6.5 7l1 13h9l1-13M10 11v6M14 11v6" />
+                </svg>
+              </button>
+            )}
+          </div>
+        )}
+        <button
+          type="button"
+          className={`tl-magnet${magnet ? " on" : ""}`}
+          aria-pressed={magnet}
+          aria-label="Snap"
+          title={magnet ? "Snap is on: clips stick to the songs and the playhead" : "Snap is off"}
+          onClick={() => setMagnet((on) => !on)}
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M6 4v8a6 6 0 0 0 12 0V4M6 8h4M14 8h4" />
+            <path d="M10 4v8a2 2 0 0 0 4 0V4" />
+          </svg>
+        </button>
         <div className="zoom" role="group" aria-label="Timeline zoom">
           <button
             type="button"
@@ -376,6 +641,21 @@ export const Timeline = ({
           >
             {zoom === 1 ? "Fit" : `${zoom.toFixed(zoom < 10 ? 1 : 0)}×`}
           </button>
+          <input
+            type="range"
+            className="zoomslider"
+            aria-label="Zoom"
+            min={0}
+            max={1000}
+            value={Math.round((Math.log(zoom) / Math.log(MAX_ZOOM)) * 1000)}
+            onChange={(event) => {
+              const el = view.current!;
+              const width = el.clientWidth - LABEL;
+              const at = xOf(position / FPS);
+              const x = Math.min(width, Math.max(0, at * (el.scrollWidth - LABEL) - el.scrollLeft));
+              zoomTo(MAX_ZOOM ** (Number(event.target.value) / 1000), at, x);
+            }}
+          />
           <button
             type="button"
             aria-label="Zoom in"
@@ -403,12 +683,36 @@ export const Timeline = ({
           {tracks.map((t, i) => {
             const span = Math.max(0.001, t.end - t.start);
             return (
-              <div key={t.id} className={`tl-row${t.hidden ? " off" : ""}${picked === t.id ? " picked" : ""}`}>
+              <div
+                key={t.id}
+                className={`tl-row${t.hidden ? " off" : ""}${picked === t.id ? " picked" : ""}${locked.has(t.id) ? " locked" : ""}`}
+              >
                 <div className="tl-label">
                   <button type="button" className="tl-name" onClick={() => onPick?.(t.id)}>
                     <i style={{ background: t.colour }} />
                     <b>V{tracks.length - i}</b>
                     <span>{t.name}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`icon tl-lock${locked.has(t.id) ? " on" : ""}`}
+                    aria-label={locked.has(t.id) ? `Unlock ${t.name}` : `Lock ${t.name}`}
+                    aria-pressed={locked.has(t.id)}
+                    title={locked.has(t.id) ? "Locked: its clip cannot be moved" : "Lock the clip in place"}
+                    onClick={() => toggleLock(t.id)}
+                  >
+                    <svg
+                      viewBox="0 0 24 24"
+                      width="13"
+                      height="13"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.7"
+                      aria-hidden="true"
+                    >
+                      <rect x="5" y="11" width="14" height="9" rx="2" />
+                      <path d={locked.has(t.id) ? "M8 11V8a4 4 0 0 1 8 0v3" : "M8 11V8a4 4 0 0 1 7.5-2"} />
+                    </svg>
                   </button>
                   {onToggle && (
                     <button
@@ -462,7 +766,7 @@ export const Timeline = ({
                     }}
                     onPointerMove={(event) => {
                       const d = clipDrag.current;
-                      if (!d || d.id !== t.id) return;
+                      if (!d || d.id !== t.id || locked.has(t.id)) return;
                       const dx = event.clientX - d.x;
                       if (!d.moved && Math.abs(dx) < 3) return;
                       d.moved = true;
@@ -500,7 +804,7 @@ export const Timeline = ({
                         onPick?.(t.id);
                         return;
                       }
-                      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+                      if ((event.key !== "ArrowLeft" && event.key !== "ArrowRight") || locked.has(t.id)) return;
                       event.preventDefault();
                       const by = (event.shiftKey ? 1 : 0.1) * (event.key === "ArrowLeft" ? -1 : 1);
                       const start = Math.min(seconds - span, Math.max(0, t.start + by));
@@ -526,7 +830,28 @@ export const Timeline = ({
                 <span>Songs</span>
               </span>
             </div>
-            <div className="tl-lane" {...scrub}>
+            <div
+              className="tl-lane"
+              {...scrub}
+              onPointerDown={(event) => {
+                scrub.onPointerDown(event);
+                if (event.button !== 0 || !songs.length || !onSelect) return;
+                // Picks the song under the pointer, as clicking a clip does in a video editor.
+                const at = frameAt(event.clientX);
+                let from = 0;
+                const hit = songs.find((s) => (from += s.frames) > at) ?? songs[songs.length - 1];
+                onSelect(hit.id);
+              }}
+              title={onRename ? "Click a song to pick it; double-click to name it" : undefined}
+              onDoubleClick={(event) => {
+                if (!onRename || !songs.length) return;
+                // The song under the pointer: the lane holds the pointer while it is pressed.
+                const at = frameAt(event.clientX);
+                let from = 0;
+                const hit = songs.find((s) => (from += s.frames) > at) ?? songs[songs.length - 1];
+                setRenaming(hit.id);
+              }}
+            >
               <div className="tl-songs">
                 {songs.map((song, i) => (
                   <SongBlock
@@ -536,6 +861,12 @@ export const Timeline = ({
                     now={i === current}
                     colour={colour}
                     grow={warp ? warp.width[i] : song.frames}
+                    renaming={renaming === song.id}
+                    selected={selected === song.id}
+                    onDone={(title) => {
+                      setRenaming(null);
+                      if (title) onRename?.(song.id, title);
+                    }}
                   />
                 ))}
               </div>

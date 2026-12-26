@@ -1,7 +1,47 @@
 export type Layout = "landscape" | "portrait";
 
 /** Everything a template remembers: the look, not the songs or the words. */
+/**
+ * The background as its own layer: scaled (%), moved (design px), turned (degrees) and blurred
+ * (px; −1 lets it choose: the photo blurred as before, an own picture sharp).
+ */
+export type BackFit = {
+  scale: number;
+  scaleY?: number;
+  uniform?: boolean;
+  x: number;
+  y: number;
+  rotate: number;
+  blur?: number;
+};
+
+/**
+ * A picture as a fill of the Play Card panel, as a design tool's image fill: covering it (fill),
+ * shown whole (fit) or repeated as a pattern (tile).
+ */
+export type PanelImage = {
+  mode: "fill" | "fit" | "tile";
+  /** Tiles: in rows and columns (grid), or every other row or column moved by half (brick). */
+  tile?: "grid" | "brick";
+  /** Brick tiles: rows moved along (h) or columns moved down (v). */
+  direction?: "h" | "v";
+  /** Width of one tile, in % of the panel's width. */
+  scale?: number;
+  /** Space between tiles, in % of a tile. */
+  spacingX?: number;
+  spacingY?: number;
+  /** Where the picture, or the first tile, sits: 0 left / top, 0.5 middle, 1 right / bottom. */
+  alignX?: number;
+  alignY?: number;
+  opacity?: number;
+  blend?: "source-over" | "overlay" | "soft-light" | "screen" | "multiply" | "color-dodge" | "luminosity";
+};
+
 export type Look = {
+  /** Play Card: a picture filling, or repeated over, the panel behind the song list. */
+  panelImage?: PanelImage;
+  /** Play Card: how its background sits, when it is moved, scaled, turned or blurred. */
+  back?: BackFit;
   theme: ThemeId;
   accent: string; // used when theme is "custom"
   panel: "glass" | "solid" | "clear";
@@ -243,6 +283,17 @@ export type Song = {
   look?: Partial<Look>;
   words?: Partial<Words>;
   dim?: number;
+  /**
+   * A piece cut from a longer file: `source` names the file it shares with the other pieces (stored
+   * once), `start` is where the piece begins in it, in seconds. Without them the song is its whole file.
+   */
+  source?: string;
+  start?: number;
+  /** Loudness in decibels, 0 as recorded; −60 is silent. */
+  volume?: number;
+  /** Seconds the song takes to fade in from silence, and to fade out to it at its end. */
+  fadeIn?: number;
+  fadeOut?: number;
   /** Whole video frames, so songs always start exactly on a frame. */
   frames: number;
   /** frames × BANDS bytes: height of every spectrum bar. */
