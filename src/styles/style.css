@@ -3738,28 +3738,65 @@ aside.right {
   grid-template-rows: auto minmax(0, 1fr) auto;
 }
 .rightfoot {
-  display: flex;
-  align-items: center;
+  display: grid;
   gap: 8px;
-  padding: 8px 10px;
+  padding: 10px 12px 12px;
   border-top: 1px solid var(--line);
-  font-size: 12px;
+  font-size: 13px;
   color: inherit;
 }
 .rightfoot legend {
   position: absolute;
   clip-path: inset(50%);
 }
-.rightfoot .options {
-  flex: 1;
-  min-width: 0;
-}
 .rightfoot .options > div {
   margin: 0;
+  padding: 3px;
+  border-radius: 8px;
 }
+/* Big targets: the whole half is the button, with a small picture of the shape. */
 .rightfoot .options label {
-  padding: 0 6px;
+  min-height: 38px;
+  padding: 0 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.rightfoot .options label::before {
+  content: "";
+  flex: none;
+  width: 16px;
+  height: 10px;
+  border: 1.5px solid currentColor;
+  border-radius: 2px;
+  opacity: 0.8;
+}
+.rightfoot .options label + label::before {
+  width: 10px;
+  height: 16px;
 }
 .rightfoot > button {
-  flex: none;
+  min-height: 38px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.rightfoot > button::before {
+  content: "";
+  width: 18px;
+  height: 18px;
+  background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27 fill=%27none%27 stroke=%27black%27 stroke-width=%272%27 stroke-linejoin=%27round%27%3E%3Crect x=%273%27 y=%275%27 width=%2718%27 height=%2714%27 rx=%272%27/%3E%3Cpath d=%27M3 16l5-5 4 4 3-3 6 6%27/%3E%3Ccircle cx=%2715.5%27 cy=%279.5%27 r=%271.5%27/%3E%3C/svg%3E")
+    center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27 fill=%27none%27 stroke=%27black%27 stroke-width=%272%27 stroke-linejoin=%27round%27%3E%3Crect x=%273%27 y=%275%27 width=%2718%27 height=%2714%27 rx=%272%27/%3E%3Cpath d=%27M3 16l5-5 4 4 3-3 6 6%27/%3E%3Ccircle cx=%2715.5%27 cy=%279.5%27 r=%271.5%27/%3E%3C/svg%3E")
+    center / contain no-repeat;
+  opacity: 0.85;
 }
