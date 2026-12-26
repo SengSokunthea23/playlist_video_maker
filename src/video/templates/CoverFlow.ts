@@ -3,6 +3,7 @@ import type { Scene } from "../renderer";
 import { type Theme, themeOf } from "../themes";
 import type { Look, Settings } from "../../types";
 import { BROWSER_BAR, drawBrowserBar } from "./BrowserBar";
+import { type Clip, NO_CLIP } from "../clips";
 import { type Ctx, blur, box, canvas, clamp, ellipsis, family, white } from "../../utils/draw";
 import { bassHit, blend, drawMusicLights, photoColours, themeColours } from "./MusicLights";
 
@@ -107,6 +108,8 @@ export type CoverFrame = {
   local: number;
   /** Seconds since the start of the video. */
   t: number;
+  /** Each layer as its clip on the timeline says. */
+  clip?: Clip;
 };
 
 export class CoverFlow {
@@ -161,23 +164,29 @@ export class CoverFlow {
       }
     }
     cards.sort((a, b) => Math.abs(b.away) - Math.abs(a.away));
-    for (const { song, away } of cards) {
-      this.card(ctx, frame, this.face(frame, song), away, clamp(reach + 1 - Math.abs(away)));
-    }
+    const clip = frame.clip ?? NO_CLIP;
+    const whole = { x: 0, y: 0, w: frame.w, h: frame.h };
+    clip(ctx, "list", whole, () => {
+      for (const { song, away } of cards) {
+        this.card(ctx, frame, this.face(frame, song), away, clamp(reach + 1 - Math.abs(away)));
+      }
+    });
     const shown = new Set([...cards.map(({ song }) => song), index, index - 1]);
     for (const cache of [this.faces, this.backdrops]) {
       for (const key of cache.keys()) if (!shown.has(key)) cache.delete(key);
     }
-    this.bar(ctx, frame);
-    const { x, top, topSize } = placeOf(scene.settings);
-    if (top !== undefined && topSize !== undefined) {
-      const { look, words } = scene.settings;
-      ctx.save();
-      ctx.translate(x - (BROWSER_BAR.w * topSize) / 2, top - (BROWSER_BAR.h * topSize) / 2);
-      ctx.scale(topSize, topSize);
-      drawBrowserBar(ctx, { text: words.subtitle, font: family(look.khmerFont), panel: look.panel });
-      ctx.restore();
-    }
+    clip(ctx, "panel", whole, () => {
+      this.bar(ctx, frame);
+      const { x, top, topSize } = placeOf(scene.settings);
+      if (top !== undefined && topSize !== undefined) {
+        const { look, words } = scene.settings;
+        ctx.save();
+        ctx.translate(x - (BROWSER_BAR.w * topSize) / 2, top - (BROWSER_BAR.h * topSize) / 2);
+        ctx.scale(topSize, topSize);
+        drawBrowserBar(ctx, { text: words.subtitle, font: family(look.khmerFont), panel: look.panel });
+        ctx.restore();
+      }
+    });
   }
 
   /** Moving parts of the player bar: progress and the small sound bars. */

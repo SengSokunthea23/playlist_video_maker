@@ -33,6 +33,9 @@ export const loadSettings = (): Settings => {
     look: { ...DEFAULTS.look, ...saved.look },
     words: { ...DEFAULTS.words, ...saved.words },
     photo: { ...DEFAULTS.photo, ...saved.photo },
+    frames: saved.frames ?? {},
+    looks: saved.looks ?? {},
+    texts: saved.texts ?? {},
   };
 };
 export const saveSettings = (settings: Settings) => write(SETTINGS, settings);
@@ -77,21 +80,34 @@ export const saveSong = (song: Song) => run("readwrite", (s) => s.put(song, `son
 export const savePhoto = (blob: Blob) => run("readwrite", (s) => s.put(blob, "photo"));
 export const loadPhoto = () => run<Blob | undefined>("readonly", (s) => s.get("photo"));
 /** The photo and the logo of the thumbnail maker; null takes the picture away. */
-type PictureKey = "thumb-photo" | "thumb-logo";
+/** "photo:<design>" is the own photo of one template design. */
+type PictureKey = "thumb-photo" | "thumb-logo" | "band-photo" | `photo:${string}` | `el:${string}`;
 export const savePicture = async (key: PictureKey, blob: Blob | null) => {
   if (blob) await run("readwrite", (s) => s.put(blob, key));
   else await run("readwrite", (s) => s.delete(key));
 };
 export const loadPicture = (key: PictureKey) => run<Blob | undefined>("readonly", (s) => s.get(key));
-export const saveOrder = (songs: Song[]) =>
+/** Each template design has its own song list, in its own order. */
+type Order = { id: string; title: string }[];
+const orderKey = (design: string) => `order:${design}`;
+/** The one song list of earlier versions becomes the list of the template that was in use. */
+export const migrateOrder = async (design: string) => {
+  const old = await run<Order | undefined>("readonly", (s) => s.get("order"));
+  if (!old) return;
+  const has = await run<Order | undefined>("readonly", (s) => s.get(orderKey(design)));
+  if (!has) await run("readwrite", (s) => s.put(old, orderKey(design)));
+  await run("readwrite", (s) => s.delete("order"));
+};
+export const saveOrder = (design: string, songs: Song[]) =>
   run("readwrite", (s) =>
     s.put(
       songs.map(({ id, title }) => ({ id, title })),
-      "order",
+      orderKey(design),
     ),
   );
-export const loadSongs = async (): Promise<Song[] | null> => {
-  const order = await run<{ id: string; title: string }[] | undefined>("readonly", (s) => s.get("order"));
+/** The songs of one template design, or null when it has never had songs of its own. */
+export const loadSongs = async (design: string): Promise<Song[] | null> => {
+  const order = await run<Order | undefined>("readonly", (s) => s.get(orderKey(design)));
   if (!order) return null;
   const songs = await Promise.all(
     order.map(async ({ id, title }) => {
@@ -99,11 +115,17 @@ export const loadSongs = async (): Promise<Song[] | null> => {
       return song ? { ...song, title } : null;
     }),
   );
-  // Forget songs that were removed in an earlier visit.
-  const keys = (await run("readonly", (s) => s.getAllKeys())) ?? [];
-  const keep = new Set(order.map(({ id }) => `song:${id}`));
-  for (const key of keys) {
-    if (String(key).startsWith("song:") && !keep.has(String(key))) await run("readwrite", (s) => s.delete(key));
-  }
   return songs.filter((song) => song !== null);
+};
+/** Forgets songs that no template lists any more: removed in an earlier visit. */
+export const pruneSongs = async () => {
+  const keys = ((await run<IDBValidKey[]>("readonly", (s) => s.getAllKeys())) ?? []).map(String);
+  const keep = new Set<string>();
+  for (const key of keys.filter((k) => k.startsWith("order:"))) {
+    const order = await run<Order | undefined>("readonly", (s) => s.get(key));
+    for (const { id } of order ?? []) keep.add(`song:${id}`);
+  }
+  for (const key of keys) {
+    if (key.startsWith("song:") && !keep.has(key)) await run("readwrite", (s) => s.delete(key));
+  }
 };

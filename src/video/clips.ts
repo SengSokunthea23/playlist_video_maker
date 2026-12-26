@@ -1,0 +1,70 @@
+import type { Look, Settings, TrackLayer } from "../types";
+import type { Ctx } from "../utils/draw";
+import { PLAY_TRACKS, applyMotion, motionAt } from "./templates/PlayCard";
+
+type Rect = { x: number; y: number; w: number; h: number };
+
+/**
+ * Draws one layer of a template as its clip on the timeline says: not at all while it is hidden
+ * or outside its clip, faded, moved or zoomed (round the middle of `rect`) while it comes and goes.
+ */
+export type Clip = (ctx: Ctx, layer: TrackLayer, rect: Rect, draw: () => void) => void;
+
+/** For pictures without a timeline (thumbnails): every layer as it is. */
+export const NO_CLIP: Clip = (_ctx, _layer, _rect, draw) => draw();
+
+/** A `Clip` for the look at `time` seconds of a video `total` seconds long. */
+export const clipFor =
+  (look: Look, time: number, total: number): Clip =>
+  (ctx, layer, rect, draw) => {
+    if ((look.hidden as string[] | undefined)?.includes(layer)) return;
+    const m = motionAt(look, layer, time, total);
+    if (m.alpha <= 0) return;
+    ctx.save();
+    applyMotion(ctx, m, rect);
+    draw();
+    ctx.restore();
+  };
+
+/** The layers of each template that have a track on the timeline, front to back, with their names. */
+export const tracksOf = (look: Look, layout: Settings["layout"]): [TrackLayer, string][] => {
+  const wide = layout === "landscape";
+  const { design } = look;
+  if (design === "play" && wide) {
+    const names: Record<TrackLayer, string> = {
+      title: "Title",
+      credit: "Line below the name",
+      list: "Song list",
+      panel: "Panel",
+      photo: "Photo card",
+      spectrum: "Music spectrum",
+    };
+    return PLAY_TRACKS.map((id) => [id, names[id]]);
+  }
+  if (design === "play")
+    return (look.tall ?? "album") === "album"
+      ? [
+          ["panel", "Album poster"],
+          ["spectrum", "Progress & spectrum"],
+        ]
+      : [
+          ["panel", "Song card"],
+          ["spectrum", "Music spectrum"],
+        ];
+  if (design === "cover" || design === "sthea")
+    return [
+      ["panel", "Player bar"],
+      ["list", "Song cards"],
+    ];
+  if (design === "card" && wide)
+    return [
+      ["list", "Song list"],
+      ["photo", "Photo card"],
+      ["spectrum", "Music spectrum"],
+    ];
+  return [
+    ["title", "Title"],
+    ["list", "Song list"],
+    ["spectrum", "Music spectrum"],
+  ];
+};

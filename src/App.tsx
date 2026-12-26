@@ -2,18 +2,283 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FPS, analyse, clock } from "./video/audio";
 import { ExportDialog } from "./components/ExportDialog";
 import { ShortPanel } from "./components/ShortPanel";
+import { GradientEditor } from "./components/GradientEditor";
+import { LayerTree, type LayerNode } from "./components/LayerTree";
+import { Timeline } from "./components/Timeline";
 import { ThumbnailDialog } from "./components/ThumbnailDialog";
-import { Field, Options, Slider } from "./components/controls";
+import { Field, Group, HexInput, NumberField, Options, Slider, TextRow } from "./components/controls";
+import { EffectsPanel } from "./components/EffectsPanel";
+import { ElementPanel } from "./components/ElementPanel";
+import { SHAPES, Toolbar, type Tool } from "./components/Toolbar";
+import { type Handle, elementAt, resized, textHeight } from "./video/elements";
+import { family } from "./utils/draw";
 import { openPhoto } from "./utils/photo";
 import { Renderer, type Scene, songAt, totalFrames } from "./video/renderer";
 import { clipOf } from "./utils/short";
 import * as storage from "./utils/storage";
-import { DEFAULTS, TEMPLATES, THEMES, type Template, isCardRow, themeOf } from "./video/themes";
-import type { Look, PhotoFrame, Settings, Song, ThemeId, Words } from "./types";
+import {
+  BAND_FILL,
+  DEFAULTS,
+  MOTION,
+  MOTION_DIRECTION,
+  PLAY_EFFECTS,
+  PLAY_TYPE,
+  TEMPLATES,
+  THEMES,
+  type Template,
+  isCardRow,
+  themeOf,
+} from "./video/themes";
+import type {
+  EffectLayer,
+  EffectType,
+  Look,
+  Motion,
+  MotionStyle,
+  PhotoFrame,
+  Settings,
+  Song,
+  TextStyle,
+  ThemeId,
+  TrackLayer,
+  Typography,
+  Words,
+  ClipMotion,
+  LayerClip,
+  DesignElement,
+  ElementKind,
+} from "./types";
 import { usePlayer } from "./hooks/usePlayer";
+import { PLAY_GRID, area } from "./video/grid";
+import { autoOf, playLayers, typeOf } from "./video/templates/PlayCard";
+import { tracksOf } from "./video/clips";
+import type { Track } from "./components/Timeline";
+
+/** Each layer's track on the timeline: its name in Play Card and the colour of its clip. */
+const TRACK_INFO: Record<TrackLayer, [string, string]> = {
+  title: ["Title", "#e5484d"],
+  credit: ["Line below the name", "#f76b15"],
+  list: ["Song list", "#e2a336"],
+  panel: ["Panel", "#3e63dd"],
+  photo: ["Photo card", "#30a46c"],
+  spectrum: ["Music spectrum", "#8e4ec6"],
+};
+/** A clip as it starts when a layer is first given one: there all along, fading in and out. */
+const NEW_CLIP: LayerClip = { start: 0, end: null, in: "fade", out: "fade", dur: 0.8 };
+const CLIP_MOTIONS: [ClipMotion, string][] = [
+  ["none", "None (cut)"],
+  ["fade", "Fade"],
+  ["up", "Slide up"],
+  ["down", "Slide down"],
+  ["left", "Slide left"],
+  ["right", "Slide right"],
+  ["zoom", "Zoom"],
+];
+/** The track a node of the layers panel belongs to. */
+const trackOf = (id: string): TrackLayer | null =>
+  id === "photo" || id === "photo-image"
+    ? "photo"
+    : id === "list" || id === "band" || id.startsWith("song-")
+      ? "list"
+      : id === "title" || id === "credit" || id === "panel" || id === "spectrum"
+        ? id
+        : null;
+/** The names of the elements you can draw, for their layers. */
+const ELEMENT_NAMES: Record<ElementKind, string> = {
+  ...(Object.fromEntries(SHAPES.map(([id, name]) => [id, name])) as Record<(typeof SHAPES)[number][0], string>),
+  text: "Text",
+  image: "Image",
+};
+let measurer: CanvasRenderingContext2D | null = null;
+/** The box of a text element: as wide as its longest line, as tall as its lines. */
+const textBox = (e: Pick<DesignElement, "text" | "size" | "bold">, font: string) => {
+  measurer ??= document.createElement("canvas").getContext("2d");
+  const size = e.size ?? 48;
+  measurer!.font = `${e.bold ? 700 : 400} ${size}px ${font}`;
+  const widths = (e.text ?? "").split("\n").map((line) => measurer!.measureText(line).width);
+  return { w: Math.max(size * 0.5, ...widths) + 2, h: textHeight(e) };
+};
+const newId = () => `el-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+
+/** Height of the timeline at the bottom: dragged by its top edge. */
+const TIMELINE_MIN = 120;
+const TIMELINE_MAX = 520;
+
+/** The text layers of Play Card that have their own typography. */
+const TEXT_LAYERS = [
+  ["title", "Title"],
+  ["credit", "Line below"],
+  ["list", "Song list"],
+] as const;
+type TextLayer = (typeof TEXT_LAYERS)[number][0];
+
+/** The styles of floating lights, each with a small picture of itself. */
+const MOTION_STYLES: [MotionStyle, string, React.ReactNode][] = [
+  [
+    "dust",
+    "Dust",
+    <>
+      <circle cx="7" cy="16" r="1.6" />
+      <circle cx="13" cy="9" r="3.2" opacity=".55" />
+      <circle cx="18" cy="16" r="1.2" />
+      <circle cx="17" cy="5" r="1" />
+      <circle cx="5" cy="7" r="1.1" />
+    </>,
+  ],
+  [
+    "bokeh",
+    "Bokeh",
+    <>
+      <circle cx="9" cy="10" r="6" opacity=".45" />
+      <circle cx="16" cy="15" r="5" opacity=".7" />
+      <circle cx="17" cy="6" r="2.5" opacity=".35" />
+    </>,
+  ],
+  [
+    "snow",
+    "Snow",
+    <path
+      d="M12 3v18M4.2 7.5l15.6 9M4.2 16.5l15.6-9M9.5 4.5 12 7l2.5-2.5M9.5 19.5 12 17l2.5 2.5"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+    />,
+  ],
+  [
+    "stars",
+    "Stars",
+    <>
+      <path d="M10 3c.6 4.2 2.3 5.9 6.5 6.5-4.2.6-5.9 2.3-6.5 6.5-.6-4.2-2.3-5.9-6.5-6.5C7.7 8.9 9.4 7.2 10 3z" />
+      <path d="M18 14c.3 2 1.1 2.7 3 3-1.9.3-2.7 1.1-3 3-.3-1.9-1.1-2.7-3-3 1.9-.3 2.7-1 3-3z" opacity=".7" />
+    </>,
+  ],
+  [
+    "fireflies",
+    "Fireflies",
+    <>
+      <circle cx="8" cy="9" r="5" opacity=".25" />
+      <circle cx="8" cy="9" r="2" />
+      <circle cx="17" cy="16" r="4" opacity=".25" />
+      <circle cx="17" cy="16" r="1.6" />
+    </>,
+  ],
+  [
+    "rain",
+    "Rain",
+    <path
+      d="M8 3 6 9M15 4l-2 6M11 12l-2 6M18 12l-2 6M5 15l-1.5 4.5"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      strokeLinecap="round"
+    />,
+  ],
+];
+
+/** The effects each Play Card layer can have. */
+const FX_TYPES: Record<EffectLayer, EffectType[]> = {
+  photo: ["drop", "inner", "blur", "noise", "glass"],
+  panel: ["drop", "inner", "blur", "noise", "glass"],
+  title: ["drop", "blur", "glass"],
+  list: ["drop", "blur", "glass"],
+};
+
+/** The layout guide drawn over the preview, in percent of the frame, so it scales with it. */
+const GUIDE = {
+  columns: Array.from({ length: PLAY_GRID.columns }, (_, i) => area(PLAY_GRID, i + 1, 1, 1, PLAY_GRID.rows)),
+  rows: Array.from({ length: PLAY_GRID.rows }, (_, i) => area(PLAY_GRID, 1, i + 1, PLAY_GRID.columns, 1)),
+};
+const percent = (r: { x: number; y: number; w: number; h: number }) => ({
+  left: `${(r.x / PLAY_GRID.w) * 100}%`,
+  top: `${(r.y / PLAY_GRID.h) * 100}%`,
+  width: `${(r.w / PLAY_GRID.w) * 100}%`,
+  height: `${(r.h / PLAY_GRID.h) * 100}%`,
+});
+
+/** The layers of Play Card 16:9, as a design tool lists them; null is the page itself. */
+const LAYER_LIST: [EffectLayer | null, string, string][] = [
+  [null, "Page", "▭"],
+  ["photo", "Photo card", "▣"],
+  ["panel", "Panel", "▢"],
+  ["title", "Title", "T"],
+  ["list", "Song list", "≡"],
+];
+
+/** Keeps the pointer for a drag; a pointer the browser no longer knows is simply not kept. */
+const capture = (event: React.PointerEvent<Element>) => {
+  try {
+    event.currentTarget.setPointerCapture(event.pointerId);
+  } catch {
+    // Nothing to keep.
+  }
+};
+
+const PANELS = "playlist-video-panels";
+const PANEL_MIN = 220;
+const PANEL_MAX = 520;
+
+/**
+ * The edge of a side panel: drag it to make the panel wider or narrower, double-click for the
+ * usual width. Arrow keys work too.
+ */
+const Resizer = ({
+  side,
+  width,
+  onChange,
+}: {
+  side: "left" | "right";
+  width: number | null;
+  onChange: (w: number | null) => void;
+}) => {
+  const start = useRef<{ x: number; w: number } | null>(null);
+  const clampW = (w: number) => Math.round(Math.min(PANEL_MAX, Math.max(PANEL_MIN, w)));
+  const current = (el: HTMLElement) => width ?? el.parentElement!.getBoundingClientRect().width;
+  return (
+    <div
+      className={`resizer ${side}`}
+      role="separator"
+      aria-orientation="vertical"
+      aria-label={`Width of the ${side} panel`}
+      aria-valuemin={PANEL_MIN}
+      aria-valuemax={PANEL_MAX}
+      aria-valuenow={width ?? undefined}
+      tabIndex={0}
+      title="Drag to resize. Double-click for the usual width."
+      onPointerDown={(event) => {
+        capture(event);
+        start.current = { x: event.clientX, w: current(event.currentTarget) };
+        document.body.classList.add("resizing");
+      }}
+      onPointerMove={(event) => {
+        if (!start.current) return;
+        const moved = event.clientX - start.current.x;
+        onChange(clampW(start.current.w + (side === "left" ? moved : -moved)));
+      }}
+      onPointerUp={() => {
+        start.current = null;
+        document.body.classList.remove("resizing");
+      }}
+      onPointerCancel={() => {
+        start.current = null;
+        document.body.classList.remove("resizing");
+      }}
+      onDoubleClick={() => onChange(null)}
+      onKeyDown={(event) => {
+        const grow = side === "left" ? 1 : -1;
+        const step = event.shiftKey ? 40 : 10;
+        if (event.key === "ArrowRight") onChange(clampW(current(event.currentTarget) + step * grow));
+        if (event.key === "ArrowLeft") onChange(clampW(current(event.currentTarget) - step * grow));
+      }}
+    />
+  );
+};
 
 const DEMO_TITLES = ["យប់ស្ងាត់", "ផ្លូវឆ្ងាយ", "ភ្លៀងធ្លាក់", "ពន្លឺផ្កាយ", "ខ្យល់ទន្លេ", "រាត្រីសួស្តី"];
-const TABS = ["Templates", "Songs", "Short", "Text", "Style"] as const;
+// Like a design tool: what is in the video on the left, how it looks on the right.
+const LEFT_TABS = ["Songs", "Templates", "Layers"] as const;
+const TABS = ["Design", "Text", "Short"] as const;
+type LeftTab = (typeof LEFT_TABS)[number];
 type Tab = (typeof TABS)[number];
 
 const FONTS = [
@@ -25,52 +290,111 @@ const loadFonts = () =>
   Promise.all(
     FONTS.map(async ([family, file, weight]) => {
       const face = new FontFace(family, `url(./fonts/${file}.woff2)`, { weight: String(weight) });
-      document.fonts.add(await face.load());
+      // A missing font only changes the look; the page still opens.
+      document.fonts.add(await face.load().catch((error) => (console.warn(`Font ${file}:`, error), face)));
     }),
   );
+
+/** Fetches a file of the site, failing with a clear reason. */
+const fetchBlob = async (path: string) => {
+  const response = await fetch(path);
+  if (!response.ok) throw new Error(`${path} (${response.status})`);
+  return response.blob();
+};
 
 const isAudio = (file: File) => file.type.startsWith("audio/") || /\.(mp3|wav|m4a|aac|flac|ogg|opus)$/i.test(file.name);
 const titleFrom = (name: string) => name.replace(/\.[^.]+$/, "").replace(/^\d+[\s._-]+/, "") || name;
 const ICONS = {
   play: "M7 4.5v15l12-7.5z",
+  add: "M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z",
+  check: "M9.5 16.2 5.3 12l-1.4 1.4 5.6 5.6L20.1 8.4 18.7 7z",
+  image: "M5 5h14v14H5zm2 2v8.6l3-3 2.5 2.5 3.5-4.1 1 1.2V7zm2.5 1.5a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3z",
   pause: "M7 5h3.5v14H7zM13.5 5H17v14h-3.5z",
   up: "M12 7l6 7-1.6 1.4L12 10.2l-4.4 5.2L6 14z",
   down: "M12 17l-6-7 1.6-1.4 4.4 5.2 4.4-5.2L18 10z",
   remove: "M6.4 5L12 10.6 17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6 10.6 12 5 6.4z",
 };
 const Icon = ({ name }: { name: keyof typeof ICONS }) => (
-  <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true">
+  <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
     <path d={ICONS[name]} />
   </svg>
 );
 
-/** A real frame of the video, small. */
-const Thumb = ({ scene, look }: { scene: Scene; look: Look }) => {
+/** A small square of the photo, cropped to fill, like the image chip in a design tool's fill row. */
+const PhotoChip = ({ photo }: { photo: ImageBitmap | null }) => {
   const ref = useRef<HTMLCanvasElement>(null);
-  const { settings, songs, photo, photos } = scene;
+  useEffect(() => {
+    const ctx = ref.current?.getContext("2d");
+    if (!ctx || !photo) return;
+    const side = Math.min(photo.width, photo.height);
+    ctx.drawImage(photo, (photo.width - side) / 2, (photo.height - side) / 2, side, side, 0, 0, 64, 64);
+  }, [photo]);
+  return <canvas ref={ref} className="chip" width={64} height={64} aria-hidden="true" />;
+};
+
+/** A real frame of the video, small. */
+/** The template designs; each can have its own photo. */
+const DESIGNS = ["classic", "card", "poster", "cover", "sthea", "play"] as const;
+const designOf = (look: Look) => look.design ?? "classic";
+/** The built-in template that uses a design, by name. */
+const designName = (design: string) => TEMPLATES.find((t) => designOf(t.look) === design)?.name ?? "this template";
+
+const Thumb = ({ scene, look, own }: { scene: Scene; look: Look; own?: { photo: ImageBitmap; frame: PhotoFrame } }) => {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const { songs, photos, band } = scene;
+  const photo = own?.photo ?? scene.photo;
+  const settings = own ? { ...scene.settings, photo: own.frame } : scene.settings;
   useEffect(() => {
     const timer = setTimeout(() => {
       if (!ref.current) return;
       const landscape: Settings = { ...settings, layout: "landscape", look };
       const at = songs.length > 1 ? songs[0].frames + 90 : 90;
       new Renderer(ref.current, 0.25).draw(
-        { settings: landscape, songs, photo, photos },
+        { settings: landscape, songs, photo, photos, band },
         Math.min(at, totalFrames(songs) - 1),
       );
     }, 250);
     return () => clearTimeout(timer);
-  }, [settings, songs, photo, photos, look]);
+  }, [settings, songs, photo, photos, band, look, own]);
   return <canvas ref={ref} width={480} height={270} />;
 };
 
+/** No songs yet. */
+const NO_SONGS: Song[] = [];
+
 export const App = () => {
   const [settings, setSettings] = useState(storage.loadSettings);
-  const [songs, setSongs] = useState<Song[]>([]);
+  /** Each template design's own songs: adding, moving or removing a song changes only that list. */
+  const [lists, setLists] = useState<Record<string, Song[]>>({});
+  /** The shared photo: used by every template that has no photo of its own. */
   const [photo, setPhoto] = useState<ImageBitmap | null>(null);
+  /** Photos of single templates, by design: Replace changes only the template in use. */
+  const [designPhotos, setDesignPhotos] = useState<Record<string, ImageBitmap>>({});
+  const design = designOf(settings.look);
+  const designRef = useRef(design);
+  designRef.current = design;
+  const songs = lists[design] ?? NO_SONGS;
+  const setSongsIn = useCallback(
+    (d: string, next: Song[] | ((list: Song[]) => Song[])) =>
+      setLists((all) => ({ ...all, [d]: typeof next === "function" ? next(all[d] ?? []) : next })),
+    [],
+  );
+  /** Changes the songs of the template in use. */
+  const setSongs = useCallback(
+    (next: Song[] | ((list: Song[]) => Song[])) => setSongsIn(designRef.current, next),
+    [setSongsIn],
+  );
+  const ownPhoto = designPhotos[design] ?? null;
+  const shownPhoto = ownPhoto ?? photo;
+  /** The crop of a design's photo: each design has its own, so moving one photo moves no other. */
+  const frameOf = (d: string) => settings.frames?.[d] ?? (designPhotos[d] ? DEFAULTS.photo : settings.photo);
   const [scope, setScope] = useState<"all" | "song">("all");
   const [photos, setPhotos] = useState<Record<string, ImageBitmap>>({});
+  /** Play Card: your own picture behind the playing song in the list. */
+  const [band, setBand] = useState<ImageBitmap | null>(null);
   const [mine, setMine] = useState<Template[]>(storage.loadTemplates);
-  const [chosenTab, setTab] = useState<Tab>("Templates");
+  const [leftTab, setLeftTab] = useState<LeftTab>("Templates");
+  const [chosenTab, setTab] = useState<Tab>("Design");
   const [short, setShort] = useState(storage.loadShort);
   const shortEnd = useRef<number | null>(null);
   const [ready, setReady] = useState(false);
@@ -80,9 +404,90 @@ export const App = () => {
   const [exporting, setExporting] = useState(false);
   const [thumbnail, setThumbnail] = useState(false);
   const [templateName, setTemplateName] = useState("");
+  const [guide, setGuide] = useState(false);
+  const [layer, setLayer] = useState<TextLayer>("title");
+  const [fxLayer, setFxLayer] = useState<EffectLayer>("photo");
+  const timelineDrag = useRef<{ y: number; h: number } | null>(null);
+  /** Widths of the side panels you dragged, in px; null is the usual width. */
+  const [widths, setWidths] = useState<{ left: number | null; right: number | null; bottom?: number | null }>(() => {
+    try {
+      return { left: null, right: null, bottom: null, ...JSON.parse(localStorage.getItem(PANELS) ?? "{}") };
+    } catch {
+      return { left: null, right: null, bottom: null };
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem(PANELS, JSON.stringify(widths));
+    } catch {
+      // Not remembered in private browsing; still works.
+    }
+  }, [widths]);
+  /** Play Card 16:9: the layer selected in the preview or the layer list, as in a design tool; null is the page. */
+  const [sel, setSel] = useState<EffectLayer | null>(null);
+  /** The part of the preview under the pointer: a settings layer, or "credit" for the line below the name. */
+  const [hoverLayer, setHoverLayer] = useState<EffectLayer | "credit" | null>(null);
+  /** The layer chosen in the layers panel, by id; it names a part inside a selectable layer too. */
+  const [activeNode, setActiveNode] = useState("page");
+  /** Templates without a layers panel: the track picked on the timeline, for its animation settings. */
+  const [pickedTrack, setPickedTrack] = useState<TrackLayer | null>(null);
+  // Elements you draw with the toolbar: the tool in hand, the element picked, and their pictures.
+  const [tool, setTool] = useState<Tool>("move");
+  const [selEl, setSelEl] = useState<string | null>(null);
+  const [hoverEl, setHoverEl] = useState<string | null>(null);
+  const [elPics, setElPics] = useState<Record<string, ImageBitmap>>({});
+  const elDrag = useRef<{
+    mode: "create" | "move" | "resize";
+    id: string;
+    handle?: Handle;
+    x: number;
+    y: number;
+    orig: DesignElement;
+    moved: boolean;
+  } | null>(null);
+  const elementsNow = useRef<DesignElement[]>([]);
+  const imageInput = useRef<HTMLInputElement>(null);
+  const replaceFor = useRef<string | null>(null);
+  const keys = useRef<(event: KeyboardEvent) => void>(() => undefined);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => keys.current(event);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  const selectLayer = (next: EffectLayer | null) => {
+    setActiveNode(next ?? "page");
+    setSel(next);
+    if (next) setFxLayer(next);
+    if (next === "title" || next === "list") setLayer(next);
+  };
+  /** Font names offered in the font boxes; the fonts on this computer are added on request. */
+  const [fontNames, setFontNames] = useState<string[]>([
+    PLAY_TYPE.title.font,
+    PLAY_TYPE.list.font,
+    "Kantumruy Pro",
+    "Noto Sans Khmer",
+  ]);
+  const listFonts = async () => {
+    // Chrome and Edge can list the installed fonts, after asking the visitor once.
+    const query = (window as unknown as { queryLocalFonts?: () => Promise<{ family: string }[]> }).queryLocalFonts;
+    if (!query) {
+      setNotice({ text: "This browser cannot list your fonts. Type the font name as it appears in Figma." });
+      return;
+    }
+    try {
+      const fonts = await query();
+      setFontNames([...new Set(fonts.map((f) => f.family))].sort());
+    } catch {
+      setNotice({ text: "Fonts were not shared. Type the font name as it appears in Figma." });
+    }
+  };
   const [position, setPosition] = useState(0);
   const canvas = useRef<HTMLCanvasElement>(null);
   const drag = useRef<{ x: number; y: number } | null>(null);
+  /** Dragging the title or the line below the name in the preview: where it started, and its X and Y then. */
+  const textDrag = useRef<{ which: "title" | "credit" | "list"; x: number; y: number; cx: number; cy: number } | null>(
+    null,
+  );
   const saveTimer = useRef<ReturnType<typeof setTimeout>>();
   const songsNow = useRef<Song[]>([]);
   const player = usePlayer(songs);
@@ -94,38 +499,60 @@ export const App = () => {
   // Shorts are 9:16 only.
   const portrait = layout === "portrait";
   const clip = useMemo(() => (portrait ? clipOf(songs, short) : null), [portrait, songs, short]);
-  const tab: Tab = chosenTab === "Short" && !clip ? "Templates" : chosenTab;
+  const tab: Tab = chosenTab === "Short" && !clip ? "Design" : chosenTab;
 
   // First visit: open with the demo. Later visits: open the last work.
   useEffect(() => {
     let live = true;
+    let nothingSaved = false;
     (async () => {
-      const [saved, savedPhoto] = await Promise.all([storage.loadSongs(), storage.loadPhoto(), loadFonts()]);
-      const picture = await openPhoto(savedPhoto ?? (await (await fetch("./demo/background.jpg")).blob()));
+      // The one song list of earlier versions stays with the template that was in use.
+      await storage.migrateOrder(designOf(settings.look));
+      const [savedPhoto] = await Promise.all([storage.loadPhoto(), loadFonts()]);
+      const saved = await Promise.all(DESIGNS.map(async (d) => [d, await storage.loadSongs(d)] as const));
+      nothingSaved = saved.every(([, list]) => !list);
+      void storage.pruneSongs();
+      const picture = await (savedPhoto ? openPhoto(savedPhoto).catch(() => null) : Promise.resolve(null)).then(
+        async (own) => own ?? openPhoto(await fetchBlob("./demo/background.jpg")),
+      );
       if (!live) return;
       setPhoto(picture);
-      if (saved) {
-        const own: Record<string, ImageBitmap> = {};
-        for (const song of saved) {
+      const own: Record<string, ImageBitmap> = {};
+      for (const [, list] of saved)
+        for (const song of list ?? []) {
           const bitmap = song.photo ? await openPhoto(song.photo).catch(() => null) : null;
           if (bitmap) own[song.id] = bitmap;
         }
-        if (!live) return;
-        setPhotos(own);
-        setSongs(saved);
-      } else {
-        const demo = await Promise.all(
-          DEMO_TITLES.map(async (title, i): Promise<Song> => {
-            const blob = await (await fetch(`./demo/song-${i + 1}.mp3`)).blob();
-            return { id: `demo-${i}`, title, blob, ...(await analyse(blob)) };
-          }),
-        );
-        if (!live) return;
-        setSongs(demo);
-        player.seek(0);
-      }
+      // A template without songs of its own opens with the demo music, its own copy of it.
+      const demo = saved.some(([, list]) => !list)
+        ? await Promise.all(
+            DEMO_TITLES.map(async (title, i) => {
+              const path = `./demo/song-${i + 1}.mp3`;
+              const blob = await fetchBlob(path);
+              const measured = await analyse(blob).catch((error) => {
+                throw new Error(`this browser cannot play ${path} (${error})`);
+              });
+              return { title, blob, ...measured };
+            }),
+          )
+        : [];
+      if (!live) return;
+      setPhotos(own);
+      setLists(
+        Object.fromEntries(
+          saved.map(([d, list]) => [d, list ?? demo.map((song, i): Song => ({ ...song, id: `demo-${d}-${i}` }))]),
+        ),
+      );
+      player.seek(0);
       setReady(true);
-    })().catch(() => live && setNotice({ text: "The demo could not be loaded. Reload the page to try again." }));
+    })().catch((error) => {
+      console.error("Demo:", error);
+      if (!live) return;
+      // Without the demo the page still works: the visitor can add their own songs.
+      // Not when saved work could not be read, so it is never overwritten.
+      if (nothingSaved) setReady(true);
+      setNotice({ text: `The demo could not be loaded: ${error instanceof Error ? error.message : error}` });
+    });
     return () => {
       live = false;
     };
@@ -135,12 +562,97 @@ export const App = () => {
 
   useEffect(() => storage.saveSettings(settings), [settings]);
   useEffect(() => storage.saveShort(short), [short]);
+  // Each template's list is saved when it changes; a list with demo songs is not saved.
+  const savedLists = useRef<Record<string, Song[]>>({});
   useEffect(() => {
-    if (ready && !songs.some((song) => song.id.startsWith("demo-"))) void storage.saveOrder(songs);
-  }, [songs, ready]);
+    if (!ready) return;
+    for (const [d, list] of Object.entries(lists)) {
+      if (savedLists.current[d] === list) continue;
+      savedLists.current[d] = list;
+      if (!list.some((song) => song.id.startsWith("demo-"))) void storage.saveOrder(d, list);
+    }
+  }, [lists, ready]);
+  // Another template, other songs: start from its beginning.
+  const shownDesign = useRef(design);
+  useEffect(() => {
+    if (shownDesign.current === design) return;
+    shownDesign.current = design;
+    player.seek(0);
+    setPickedTrack(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [design]);
 
   songsNow.current = songs;
-  const scene = useMemo(() => (photo ? { settings, songs, photo, photos } : null), [settings, songs, photo, photos]);
+  const designFrame = frameOf(design);
+  const sceneSettings = useMemo(() => ({ ...settings, photo: designFrame }), [settings, designFrame]);
+  const scene = useMemo(
+    () =>
+      shownPhoto
+        ? { settings: sceneSettings, songs, photo: shownPhoto, photos, band: band ?? undefined, pictures: elPics }
+        : null,
+    [sceneSettings, songs, shownPhoto, photos, band, elPics],
+  );
+
+  useEffect(() => {
+    let live = true;
+    void Promise.all(
+      DESIGNS.map(async (d) => {
+        const blob = await storage.loadPicture(`photo:${d}`);
+        return [d, blob ? await openPhoto(blob).catch(() => null) : null] as const;
+      }),
+    ).then((list) => {
+      const own: Record<string, ImageBitmap> = {};
+      for (const [d, bitmap] of list) if (bitmap) own[d] = bitmap;
+      if (live) setDesignPhotos(own);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  /** Gives the template in use its own photo, or null: back to the shared photo. */
+  const setTemplatePhoto = useCallback(async (file: File | null) => {
+    const d = designRef.current;
+    if (!file) {
+      setDesignPhotos(({ [d]: _gone, ...rest }) => rest);
+      void storage.savePicture(`photo:${d}`, null);
+      return true;
+    }
+    try {
+      const bitmap = await openPhoto(file);
+      setDesignPhotos((all) => ({ ...all, [d]: bitmap }));
+      setSettings((s) => ({ ...s, frames: { ...s.frames, [d]: DEFAULTS.photo } }));
+      void storage.savePicture(`photo:${d}`, file);
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
+
+  useEffect(() => {
+    let live = true;
+    void storage.loadPicture("band-photo").then(async (blob) => {
+      const bitmap = blob ? await openPhoto(blob).catch(() => null) : null;
+      if (live && bitmap) setBand(bitmap);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  const setBandPhoto = async (file: File | null) => {
+    if (!file) {
+      setBand(null);
+      void storage.savePicture("band-photo", null);
+      return;
+    }
+    try {
+      setBand(await openPhoto(file));
+      void storage.savePicture("band-photo", file);
+    } catch {
+      setNotice({ text: `${file.name} could not be opened as a picture.` });
+    }
+  };
   const latest = useRef(scene);
   latest.current = scene;
 
@@ -188,18 +700,15 @@ export const App = () => {
   }, [player]);
 
   const addFiles = useCallback(async (list: FileList | File[]) => {
+    // Songs go to the template in use when they were dropped, even if another is chosen meanwhile.
+    const d = designRef.current;
     const files = [...list];
     const image = files.find((file) => file.type.startsWith("image/"));
     const audio = files.filter(isAudio).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
     const failed: string[] = files.filter((file) => file !== image && !isAudio(file)).map((file) => file.name);
     if (image) {
-      try {
-        setPhoto(await openPhoto(image));
-        setSettings((s) => ({ ...s, photo: DEFAULTS.photo }));
-        void storage.savePhoto(image);
-      } catch {
-        failed.push(image.name);
-      }
+      // A picture always goes to the template in use; the other templates keep theirs.
+      if (!(await setTemplatePhoto(image))) failed.push(image.name);
     }
     for (const [i, file] of audio.entries()) {
       setAdding(`Reading song ${i + 1} of ${audio.length}: ${titleFrom(file.name)}`);
@@ -212,7 +721,7 @@ export const App = () => {
         };
         void storage.saveSong(song);
         // Your first own song replaces the demo songs.
-        setSongs((current) => [...current.filter((s) => !s.id.startsWith("demo-")), song]);
+        setSongsIn(d, (current) => [...current.filter((s) => !s.id.startsWith("demo-")), song]);
       } catch {
         failed.push(file.name);
       }
@@ -252,6 +761,25 @@ export const App = () => {
       const song = songsNow.current.find((s) => s.id === id);
       if (song && !id.startsWith("demo-")) void storage.saveSong(song);
     }, 500);
+  };
+  /** Templates with songs of their own that can be copied here; the copies are independent. */
+  const copyFrom = DESIGNS.filter((d) => d !== design && (lists[d] ?? []).some((song) => !song.id.startsWith("demo-")));
+  const copySongs = (from: string) => {
+    const source = (lists[from] ?? []).filter((song) => !song.id.startsWith("demo-"));
+    const stamp = Date.now();
+    const copies = source.map((song, i): Song => ({ ...song, id: `${stamp}-${i}` }));
+    for (const copy of copies) void storage.saveSong(copy);
+    setPhotos((all) => {
+      const next = { ...all };
+      source.forEach((song, i) => {
+        if (all[song.id]) next[copies[i].id] = all[song.id];
+      });
+      return next;
+    });
+    setSongs((current) => [...current.filter((song) => !song.id.startsWith("demo-")), ...copies]);
+    setNotice({
+      text: `Copied ${copies.length} songs from ${designName(from)}. Changing them here changes only this template.`,
+    });
   };
   const remove = (song: Song, index: number) => {
     setSongs((list) => list.filter((s) => s.id !== song.id));
@@ -293,14 +821,409 @@ export const App = () => {
   const ownSong = scope === "song" ? songs[current] : undefined;
   const perSong = Boolean(ownSong);
   const vlook: Look = { ...look, ...ownSong?.look };
+  const vmotion: Motion = { ...MOTION, ...vlook.motion };
+  const editMotion = (change: Partial<Motion>) => editLook({ motion: { ...vlook.motion, ...change } });
   const vwords: Words = { ...words, ...ownSong?.words };
-  const vframe: PhotoFrame = ownSong?.frame ?? settings.photo;
+  const vframe: PhotoFrame = ownSong?.frame ?? designFrame;
   const editFrame = (change: Partial<PhotoFrame>) =>
     ownSong
       ? patchSong(ownSong.id, { frame: { ...vframe, ...change } })
-      : setSettings((s) => ({ ...s, photo: { ...s.photo, ...change } }));
+      : setSettings((s) => ({ ...s, frames: { ...s.frames, [design]: { ...frameOf(design), ...change } } }));
   const editLook = (change: Partial<Look>) =>
     ownSong ? patchSong(ownSong.id, { look: { ...ownSong.look, ...change } }) : setLook(change);
+  const vtype: Typography = typeOf(vlook);
+  const play = vlook.design === "play";
+  /** The settings layer a node of the layers panel belongs to. */
+  const selOf = (id: string): EffectLayer | null =>
+    id === "photo" || id === "photo-image"
+      ? "photo"
+      : id === "panel"
+        ? "panel"
+        : id === "title" || id === "credit"
+          ? "title"
+          : id === "list" || id === "band" || id.startsWith("song-")
+            ? "list"
+            : null;
+  /** Selects a node of the layers panel: its settings on the right, and its text in the Text tab. */
+  const pick = (id: string) => {
+    setSelEl(null);
+    selectLayer(selOf(id));
+    setActiveNode(id);
+    if (id === "credit") setLayer("credit");
+  };
+  /** Play Card 16:9 is edited layer by layer. */
+  const layered = play && layout === "landscape";
+  const layerRects = playLayers(vlook, songs.length, vwords.subtitle);
+  // The layers' clips on the timeline, front first.
+  const seconds = total / FPS;
+  const layerClip = (id: TrackLayer) => vlook.timeline?.[id];
+  // Every template has its own tracks: the parts it is made of.
+  const trackList = tracksOf(vlook, layout);
+  const trackName = (id: TrackLayer) => trackList.find(([t]) => t === id)?.[1] ?? TRACK_INFO[id][0];
+  const tracks: Track[] = trackList.map(([id, label]) => {
+    const clip = layerClip(id);
+    const start = Math.min(clip?.start ?? 0, Math.max(0, seconds - 0.5));
+    const end = Math.max(start + 0.5, Math.min(clip?.end ?? seconds, seconds));
+    return {
+      id,
+      name: id === "title" && vwords.title ? vwords.title : label,
+      colour: TRACK_INFO[id][1],
+      start,
+      end,
+      fadeIn: clip && clip.in !== "none" && start > 0 ? clip.dur : 0,
+      fadeOut: clip && clip.out !== "none" ? clip.dur : 0,
+      hidden: (vlook.hidden ?? []).includes(id as never),
+    };
+  });
+  const editClip = (id: TrackLayer, change: Partial<LayerClip>) => {
+    const next = { ...(layerClip(id) ?? NEW_CLIP), ...change };
+    if (next.end !== null && next.end >= seconds - 0.05) next.end = null;
+    editLook({ timeline: { ...vlook.timeline, [id]: next } });
+  };
+  const toggleHidden = (id: string) => {
+    const now = vlook.hidden ?? [];
+    editLook({ hidden: (now.includes(id as never) ? now.filter((l) => l !== id) : [...now, id]) as Look["hidden"] });
+  };
+  const activeTrack = layered ? trackOf(activeNode) : trackList.some(([id]) => id === pickedTrack) ? pickedTrack : null;
+
+  // Elements: in design pixels of this shape of video, back to front.
+  const DW = portrait ? 720 : 1280;
+  const DH = portrait ? 1280 : 720;
+  const elFont = family(vlook.khmerFont);
+  const allElements = vlook.elements ?? [];
+  elementsNow.current = allElements;
+  const shownElements = allElements.filter((e) => e.layout === layout);
+  const selElement = shownElements.find((e) => e.id === selEl) ?? null;
+  const setElements = (list: DesignElement[]) => editLook({ elements: list.length ? list : undefined });
+  /** Puts an element in, or replaces the one with its id, with the latest list. */
+  const upsert = (el: DesignElement) => {
+    const list = elementsNow.current;
+    const next = list.some((e) => e.id === el.id) ? list.map((e) => (e.id === el.id ? el : e)) : [...list, el];
+    elementsNow.current = next;
+    setElements(next);
+  };
+  const patchEl = (id: string, change: Partial<DesignElement>) => {
+    const el = elementsNow.current.find((e) => e.id === id);
+    if (el) upsert({ ...el, ...change });
+  };
+  const designPoint = (clientX: number, clientY: number) => {
+    const r = canvas.current!.getBoundingClientRect();
+    return { x: ((clientX - r.left) / r.width) * DW, y: ((clientY - r.top) / r.height) * DH, per: DW / r.width };
+  };
+  const newElement = (kind: ElementKind, x: number, y: number, w: number, h: number): DesignElement => ({
+    id: newId(),
+    kind,
+    name: `${ELEMENT_NAMES[kind]} ${allElements.filter((e) => e.kind === kind).length + 1}`,
+    layout,
+    x,
+    y,
+    w,
+    h,
+    rotation: 0,
+    fill: kind === "text" ? "#ffffff" : "#d9d9d9",
+    fillOpacity: 1,
+    stroke: kind === "line" ? "#ffffff" : "#000000",
+    strokeOpacity: 1,
+    strokeWidth: kind === "line" ? 3 : 0,
+    radius: 0,
+    opacity: 1,
+    ...(kind === "text" ? { text: "Text", size: 48, bold: false, align: "left" as const } : {}),
+  });
+  const removeEl = (id: string) => {
+    const el = allElements.find((e) => e.id === id);
+    setElements(allElements.filter((e) => e.id !== id));
+    if (el?.kind === "image") void storage.savePicture(`el:${id}`, null);
+    setSelEl(null);
+  };
+  const duplicateEl = (id: string) => {
+    const el = allElements.find((e) => e.id === id);
+    if (!el) return;
+    const copy = { ...el, id: newId(), name: `${el.name} copy`, x: el.x + 10, y: el.y + 10 };
+    if (el.kind === "image") {
+      if (elPics[id]) setElPics((p) => ({ ...p, [copy.id]: p[id] }));
+      void storage.loadPicture(`el:${id}`).then((blob) => blob && storage.savePicture(`el:${copy.id}`, blob));
+    }
+    upsert(copy);
+    setSelEl(copy.id);
+  };
+  /** Moves an element one place forward (1) or back (−1) among those of this shape of video. */
+  const orderEl = (id: string, by: number) => {
+    const at = shownElements.findIndex((e) => e.id === id);
+    const other = shownElements[at + by];
+    if (!other) return;
+    const i = allElements.findIndex((e) => e.id === id);
+    const j = allElements.findIndex((e) => e.id === other.id);
+    const next = [...allElements];
+    [next[i], next[j]] = [next[j], next[i]];
+    setElements(next);
+  };
+  const editText = (id: string, change: Pick<DesignElement, "text" | "size" | "bold">) => {
+    const el = elementsNow.current.find((e) => e.id === id);
+    if (el) upsert({ ...el, ...change, ...textBox({ ...el, ...change }, elFont) });
+  };
+  const placeImage = async (file: File) => {
+    try {
+      const bitmap = await openPhoto(file);
+      const id = replaceFor.current;
+      replaceFor.current = null;
+      if (id) {
+        setElPics((p) => ({ ...p, [id]: bitmap }));
+        void storage.savePicture(`el:${id}`, file);
+        return;
+      }
+      const w = Math.min(DW * 0.4, bitmap.width);
+      const h = (w * bitmap.height) / bitmap.width;
+      const el = { ...newElement("image", (DW - w) / 2, (DH - h) / 2, w, h), name: file.name.replace(/\.[^.]+$/, "") };
+      setElPics((p) => ({ ...p, [el.id]: bitmap }));
+      void storage.savePicture(`el:${el.id}`, file);
+      upsert(el);
+      setSelEl(el.id);
+      setTool("move");
+      setTab("Design");
+    } catch {
+      setNotice({ text: `${file.name} could not be opened as a picture.` });
+    }
+  };
+  const elStyle = (e: DesignElement): React.CSSProperties => ({
+    left: `${(e.x / DW) * 100}%`,
+    top: `${(e.y / DH) * 100}%`,
+    width: `${(e.w / DW) * 100}%`,
+    height: `${(Math.max(0, e.h) / DH) * 100}%`,
+    transform: e.rotation ? `rotate(${e.rotation}deg)` : undefined,
+  });
+  const handlesOf = (e: DesignElement): Handle[] =>
+    e.kind === "line"
+      ? ["w", "e"]
+      : e.kind === "text"
+        ? ["nw", "ne", "se", "sw"]
+        : ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
+  /** Drags of elements: drawing a new one, moving one, or resizing one by a handle. */
+  const dragElement = (clientX: number, clientY: number, shift: boolean) => {
+    const d = elDrag.current;
+    if (!d) return;
+    const p = designPoint(clientX, clientY);
+    let dx = p.x - d.x;
+    let dy = p.y - d.y;
+    if (!d.moved && Math.hypot(dx, dy) < 2 * p.per) return;
+    d.moved = true;
+    const o = d.orig;
+    if (d.mode === "move") {
+      // Shift keeps it on one line, across or up and down.
+      if (shift) Math.abs(dx) > Math.abs(dy) ? (dy = 0) : (dx = 0);
+      upsert({ ...o, x: o.x + dx, y: o.y + dy });
+    } else if (d.mode === "resize" && d.handle) {
+      const r = resized(o, d.handle, dx, dy, shift || o.kind === "text" || o.kind === "image");
+      if (o.kind === "text") {
+        const size = Math.max(6, Math.round((o.size ?? 48) * (r.h / Math.max(1, o.h))));
+        upsert({ ...o, size, x: r.x, y: r.y, ...textBox({ ...o, size }, elFont) });
+      } else upsert({ ...o, ...r });
+    } else if (d.mode === "create" && o.kind !== "text") {
+      if (o.kind === "line") {
+        let angle = Math.atan2(dy, dx);
+        if (shift) angle = Math.round(angle / (Math.PI / 4)) * (Math.PI / 4);
+        const len = Math.hypot(dx, dy);
+        const mx = d.x + (Math.cos(angle) * len) / 2;
+        const my = d.y + (Math.sin(angle) * len) / 2;
+        upsert({ ...o, x: mx - len / 2, y: my, w: len, h: 0, rotation: (angle * 180) / Math.PI });
+      } else {
+        let w = Math.abs(dx);
+        let h = Math.abs(dy);
+        // Shift draws a square or a circle.
+        if (shift) w = h = Math.max(w, h);
+        upsert({ ...o, x: dx < 0 ? d.x - w : d.x, y: dy < 0 ? d.y - h : d.y, w, h });
+      }
+    }
+  };
+  const endElementDrag = () => {
+    const d = elDrag.current;
+    elDrag.current = null;
+    if (!d || d.mode !== "create") return;
+    // A click, not a drag: a shape of the usual size, centred where you clicked.
+    if (!d.moved && d.orig.kind !== "text") {
+      const o = d.orig;
+      upsert(
+        o.kind === "line"
+          ? { ...o, x: d.x - 80, y: d.y, w: 160, h: 0 }
+          : { ...o, x: d.x - 50, y: d.y - 50, w: 100, h: 100 },
+      );
+    }
+    setTool("move");
+    if (d.orig.kind === "text")
+      setTimeout(() => {
+        const box = document.getElementById("el-text") as HTMLTextAreaElement | null;
+        box?.focus();
+        box?.select();
+      }, 50);
+  };
+  // Pictures of image elements, from this browser's storage.
+  const imageIds = allElements
+    .filter((e) => e.kind === "image")
+    .map((e) => e.id)
+    .join(" ");
+  useEffect(() => {
+    const need = imageIds.split(" ").filter((id) => id && !elPics[id]);
+    if (!need.length) return;
+    let live = true;
+    void Promise.all(
+      need.map(async (id) => {
+        const blob = await storage.loadPicture(`el:${id}`);
+        return [id, blob ? await openPhoto(blob).catch(() => null) : null] as const;
+      }),
+    ).then((list) => {
+      const found = list.filter((pair): pair is readonly [string, ImageBitmap] => Boolean(pair[1]));
+      if (live && found.length) setElPics((p) => ({ ...p, ...Object.fromEntries(found) }));
+    });
+    return () => {
+      live = false;
+    };
+  }, [imageIds]);
+
+  keys.current = (event: KeyboardEvent) => {
+    const target = event.target;
+    if ((target instanceof Element && target.closest("input, textarea, select, [contenteditable]")) || event.altKey)
+      return;
+    const key = event.key.toLowerCase();
+    const mod = event.ctrlKey || event.metaKey;
+    if (mod && event.shiftKey && key === "k") {
+      event.preventDefault();
+      imageInput.current?.click();
+      return;
+    }
+    if (selElement) {
+      if (event.key === "Delete" || event.key === "Backspace") {
+        event.preventDefault();
+        removeEl(selElement.id);
+        return;
+      }
+      if (mod && key === "d") {
+        event.preventDefault();
+        duplicateEl(selElement.id);
+        return;
+      }
+      const step = event.shiftKey ? 10 : 1;
+      const nudge = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[
+        event.key as "ArrowLeft"
+      ];
+      if (nudge) {
+        event.preventDefault();
+        patchEl(selElement.id, { x: selElement.x + nudge[0], y: selElement.y + nudge[1] });
+        return;
+      }
+    }
+    if (event.key === "Escape") {
+      setTool("move");
+      setSelEl(null);
+      return;
+    }
+    if (mod) return;
+    const next = ({ v: "move", r: "rect", o: "ellipse", l: "line", t: "text" } as Record<string, Tool>)[key];
+    if (next) setTool(next);
+  };
+  /** Your elements, front first, as layers. */
+  const elementNodes: LayerNode[] = [...shownElements].reverse().map((e) => ({
+    id: `el:${e.id}`,
+    name: e.name,
+    edit: e.name,
+    kind: e.kind === "text" ? "text" : e.kind === "image" ? "image" : "shape",
+    hide: `el:${e.id}`,
+  }));
+  /** A layer renamed in place in the layers panel: a song, the title, the line below it or an element. */
+  const renameNode = (node: LayerNode, text: string) => {
+    if (node.id.startsWith("song-")) {
+      const id = node.id.slice(5);
+      setSongs((list) => list.map((s) => (s.id === id ? { ...s, title: text } : s)));
+    } else if (node.id === "title") editWords({ title: text });
+    else if (node.id === "credit") editWords({ subtitle: text });
+    else if (node.id.startsWith("el:") && text.trim()) patchEl(node.id.slice(3), { name: text.trim() });
+  };
+  const hiddenElements = shownElements.filter((e) => e.hidden).map((e) => `el:${e.id}`);
+  const selectNode = (node: LayerNode) => {
+    if (node.id.startsWith("el:")) {
+      setSelEl(node.id.slice(3));
+      setTab("Design");
+    } else pick(node.id);
+  };
+  const toggleNode = (id: string) => {
+    if (id.startsWith("el:")) {
+      const el = shownElements.find((e) => e.id === id.slice(3));
+      if (el) patchEl(el.id, { hidden: !el.hidden });
+      return;
+    }
+    const now = vlook.hidden ?? [];
+    const layer = id as NonNullable<Look["hidden"]>[number];
+    editLook({ hidden: now.includes(layer) ? now.filter((l) => l !== layer) : [...now, layer] });
+  };
+  /** The layers of Play Card, front first, as a design tool lists them. */
+  const layerNodes: LayerNode[] = [
+    {
+      id: "page",
+      name: "Play Card · 1920 × 1080",
+      kind: "frame",
+      children: [
+        ...elementNodes,
+        {
+          id: "list",
+          name: "Song list",
+          kind: "group",
+          hide: "list",
+          children: [
+            { id: "band", name: "Now playing row", kind: "shape", hide: "band" },
+            ...songs.map((song, i): LayerNode => ({
+              id: `song-${song.id}`,
+              name: `${i + 1}. ${song.title}`,
+              kind: "text",
+              edit: song.title,
+            })),
+          ],
+        },
+        {
+          id: "credit",
+          name: vwords.subtitle || "Line below the name",
+          kind: "text",
+          hide: "credit",
+          edit: vwords.subtitle,
+        },
+        { id: "title", name: vwords.title || "Title", kind: "text", hide: "title", edit: vwords.title },
+        { id: "panel", name: "Panel", kind: "shape", hide: "panel" },
+        {
+          id: "photo",
+          name: "Photo card",
+          kind: "frame",
+          hide: "photo",
+          children: [
+            { id: "spectrum", name: "Music spectrum", kind: "spectrum", hide: "spectrum" },
+            { id: "photo-image", name: ownPhoto ? "Own photo" : "Photo", kind: "image" },
+          ],
+        },
+        { id: "background", name: "Background", kind: "image" },
+      ],
+    },
+  ];
+  const findNode = (list: LayerNode[]): LayerNode | undefined => {
+    for (const node of list) {
+      if (node.id === activeNode) return node;
+      const inside = node.children && findNode(node.children);
+      if (inside) return inside;
+    }
+  };
+  const activeName = findNode(layerNodes)?.name ?? "Page";
+  /** A settings section of the Design tab: always, or only for its layer when editing layer by layer. */
+  const show = (part: EffectLayer | null) => !layered || sel === part;
+  /** The Play Card layer under a point of the preview, front layers first. */
+  const layerAt = (target: HTMLElement, clientX: number, clientY: number): EffectLayer | "credit" | null => {
+    const rect = target.getBoundingClientRect();
+    const x = ((clientX - rect.left) / rect.width) * PLAY_GRID.w;
+    const y = ((clientY - rect.top) / rect.height) * PLAY_GRID.h;
+    const order = vwords.subtitle && !vlook.hidden?.includes("credit") ? (["credit"] as const) : [];
+    for (const id of [...order, "title", "list", "panel", "photo"] as const) {
+      const l = layerRects[id];
+      if (x >= l.x && x <= l.x + l.w && y >= l.y && y <= l.y + l.h) return id;
+    }
+    return null;
+  };
+  const editType = (change: Partial<Typography>) => editLook({ type: { ...vtype, ...change } });
+  const vstyle: TextStyle = vtype[layer];
+  const editStyle = (change: Partial<TextStyle>) => editType({ [layer]: { ...vstyle, ...change } });
   const editWords = (change: Partial<Words>) =>
     ownSong ? patchSong(ownSong.id, { words: { ...ownSong.words, ...change } }) : setWords(change);
   const scopeBar = songs.length > 0 && (
@@ -313,12 +1236,12 @@ export const App = () => {
         </label>
         <label>
           <input type="radio" name="scope" checked={perSong} onChange={() => setScope("song")} />
-          <span>Only “{songs[current]?.title}”</span>
+          <span>This song</span>
         </label>
       </div>
       {perSong && (
         <p className="hint">
-          Only this song changes; the rest follow “All songs”. It shows the song playing now.
+          Editing only “{songs[current]?.title}”, the song playing now. The others follow All songs.
           {(ownSong?.look ||
             ownSong?.words ||
             ownSong?.frame ||
@@ -342,29 +1265,67 @@ export const App = () => {
     </fieldset>
   );
 
-  const templateCard = (template: Template, own: boolean) => (
-    <li key={template.name}>
-      <button
-        type="button"
-        className="template"
-        aria-pressed={JSON.stringify(template.look) === JSON.stringify(look)}
-        onClick={() => setSettings((s) => ({ ...s, look: template.look }))}
-      >
-        {scene && songs.length > 0 && <Thumb scene={scene} look={template.look} />}
-        <span>{template.name}</span>
-      </button>
-      {own && (
+  /**
+   * Opens a template. A built-in one comes back as you left it, with its own look, words, photo
+   * and songs; one of your saved templates brings its look to its design. The template you leave
+   * keeps everything you changed in it.
+   */
+  const chooseTemplate = (template: Template, own: boolean) =>
+    setSettings((s) => {
+      const from = designOf(s.look);
+      const to = designOf(template.look);
+      const looks = { ...s.looks, [from]: s.look };
+      const texts = { ...s.texts, [from]: s.words };
+      return {
+        ...s,
+        looks,
+        texts,
+        look: own ? template.look : (looks[to] ?? template.look),
+        words: texts[to] ?? s.words,
+      };
+    });
+  const templateCard = (template: Template, own: boolean) => {
+    const d = designOf(template.look);
+    const here = d === design;
+    const cardLook = own ? template.look : here ? settings.look : (settings.looks?.[d] ?? template.look);
+    const cardWords = here ? settings.words : (settings.texts?.[d] ?? settings.words);
+    const cardSongs = lists[d] ?? [];
+    const cardPhoto = designPhotos[d] ?? photo;
+    return (
+      <li key={template.name}>
         <button
           type="button"
-          className="icon"
-          aria-label={`Delete ${template.name}`}
-          onClick={() => deleteTemplate(template)}
+          className="template"
+          aria-pressed={own ? JSON.stringify(template.look) === JSON.stringify(look) : here}
+          onClick={() => chooseTemplate(template, own)}
         >
-          <Icon name="remove" />
+          <span className="frame">
+            {scene && cardSongs.length > 0 && cardPhoto && (
+              <Thumb
+                scene={{ ...scene, settings: { ...settings, words: cardWords }, songs: cardSongs, photo: cardPhoto }}
+                look={cardLook}
+                own={{ photo: cardPhoto, frame: frameOf(d) }}
+              />
+            )}
+            <span className="tick" aria-hidden="true">
+              <Icon name="check" />
+            </span>
+          </span>
+          <span className="label">{template.name}</span>
         </button>
-      )}
-    </li>
-  );
+        {own && (
+          <button
+            type="button"
+            className="icon"
+            aria-label={`Delete ${template.name}`}
+            onClick={() => deleteTemplate(template)}
+          >
+            <Icon name="remove" />
+          </button>
+        )}
+      </li>
+    );
+  };
 
   return (
     <div
@@ -381,27 +1342,12 @@ export const App = () => {
       }}
     >
       <header>
-        <h1>Playlist video maker</h1>
-        <Options
-          name="layout"
-          label="Video shape"
-          value={layout}
-          options={[
-            ["landscape", "YouTube 16:9"],
-            ["portrait", "TikTok 9:16"],
-          ]}
-          onChange={(value) => setSettings((s) => ({ ...s, layout: value }))}
-        />
-        <button
-          type="button"
-          disabled={!photo}
-          onClick={() => {
-            player.pause();
-            setThumbnail(true);
-          }}
-        >
-          Thumbnail
-        </button>
+        <h1 className="brand">
+          <img className="brand-mark" src="./logo-mark.png" alt="" width="26" height="26" />
+          <span>
+            S-Thea <b>Group</b>
+          </span>
+        </h1>
         <button
           type="button"
           className="main"
@@ -411,95 +1357,610 @@ export const App = () => {
             setExporting(true);
           }}
         >
-          Export video
+          Export
         </button>
       </header>
 
-      <main>
+      <main
+        style={
+          {
+            "--left": widths.left ? `${widths.left}px` : undefined,
+            "--right": widths.right ? `${widths.right}px` : undefined,
+          } as React.CSSProperties
+        }
+      >
+        <aside className="left" aria-label="Songs and templates">
+          <Resizer side="left" width={widths.left} onChange={(left) => setWidths((w) => ({ ...w, left }))} />
+          <div className="tabs" role="tablist">
+            {LEFT_TABS.map((name) => (
+              <button
+                key={name}
+                type="button"
+                role="tab"
+                id={`tab-${name}`}
+                aria-selected={leftTab === name}
+                aria-controls="left-panel"
+                onClick={() => setLeftTab(name)}
+              >
+                {name}
+                {name === "Songs" && songs.length > 0 && <small>{songs.length}</small>}
+              </button>
+            ))}
+          </div>
+          <div className="panel" id="left-panel" role="tabpanel" aria-labelledby={`tab-${leftTab}`}>
+            {leftTab === "Templates" && (
+              <>
+                <section className="shelf" aria-labelledby="built-in">
+                  <h2 id="built-in">
+                    Templates <small>{TEMPLATES.length}</small>
+                  </h2>
+                  <ul className="templates">{TEMPLATES.map((t) => templateCard(t, false))}</ul>
+                  <p className="hint small">
+                    Each template keeps its own photo, words, songs and changes; changing one never changes another.{" "}
+                    <button
+                      type="button"
+                      className="link"
+                      onClick={() => {
+                        const base = TEMPLATES.find((t) => designOf(t.look) === design);
+                        if (base) setSettings((s) => ({ ...s, look: base.look }));
+                      }}
+                    >
+                      Reset {designName(design)} to its first design
+                    </button>
+                  </p>
+                </section>
+                <section className="shelf" aria-labelledby="my-templates">
+                  <h2 id="my-templates">
+                    My templates <small>{mine.length}</small>
+                  </h2>
+                  {mine.length > 0 ? (
+                    <ul className="templates">{mine.map((t) => templateCard(t, true))}</ul>
+                  ) : (
+                    <p className="empty">
+                      Save the style you made, with its colour, text and effects, to use it again.
+                    </p>
+                  )}
+                  <form
+                    className="fillrow saverow"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      saveTemplate();
+                    }}
+                  >
+                    <span className="chip plus" aria-hidden="true">
+                      <Icon name="add" />
+                    </span>
+                    <input
+                      id="template-name"
+                      type="text"
+                      aria-label="Name of the new template"
+                      placeholder={`My template ${mine.length + 1}`}
+                      value={templateName}
+                      onChange={(event) => setTemplateName(event.target.value)}
+                    />
+                    <button type="submit" className="main">
+                      Save
+                    </button>
+                  </form>
+                </section>
+              </>
+            )}
+
+            {leftTab === "Layers" &&
+              (layered ? (
+                <LayerTree
+                  nodes={layerNodes}
+                  active={selEl ? `el:${selEl}` : activeNode}
+                  hidden={[...(vlook.hidden ?? []), ...hiddenElements]}
+                  onSelect={selectNode}
+                  onToggle={toggleNode}
+                  onRename={renameNode}
+                  onHover={(node) => setHoverLayer(node ? (node.id === "credit" ? "credit" : selOf(node.id)) : null)}
+                />
+              ) : shownElements.length ? (
+                <LayerTree
+                  nodes={[{ id: "page", name: "Your elements", kind: "frame", children: elementNodes }]}
+                  active={selEl ? `el:${selEl}` : ""}
+                  hidden={hiddenElements}
+                  onSelect={selectNode}
+                  onToggle={toggleNode}
+                  onRename={renameNode}
+                  onHover={(node) => setHoverEl(node?.id.startsWith("el:") ? node.id.slice(3) : null)}
+                />
+              ) : (
+                <p className="empty">
+                  Layers are for the Play Card template in YouTube 16:9. Choose it in Templates to edit it layer by
+                  layer, as in Figma.
+                </p>
+              ))}
+
+            {leftTab === "Songs" && (
+              <section className="shelf" aria-labelledby="song-list">
+                <h2 id="song-list">
+                  Playlist <small>{songs.length}</small>
+                  <span className="total">{clock(total / FPS)}</span>
+                </h2>
+                <label className={`fillrow addrow${adding ? " busy" : ""}`}>
+                  <input
+                    id="add-songs"
+                    type="file"
+                    accept="audio/*,.mp3,.wav,.m4a,.flac,.ogg"
+                    multiple
+                    disabled={Boolean(adding)}
+                    onChange={(event) => {
+                      if (event.target.files) void addFiles(event.target.files);
+                      event.target.value = "";
+                    }}
+                  />
+                  <span className="chip plus" aria-hidden="true">
+                    <Icon name="add" />
+                  </span>
+                  <span className="stack">
+                    <strong>{adding || "Add songs"}</strong>
+                    <small>
+                      {adding
+                        ? "Long songs take a few seconds"
+                        : demo
+                          ? "MP3, WAV, M4A · replaces the demo music"
+                          : "MP3, WAV, M4A · or drop files anywhere"}
+                    </small>
+                  </span>
+                </label>
+                {copyFrom.length > 0 && (
+                  <label className="field copyfrom" htmlFor="copy-songs">
+                    <span>Copy songs from another template</span>
+                    <select
+                      id="copy-songs"
+                      value=""
+                      onChange={(event) => {
+                        if (event.target.value) copySongs(event.target.value);
+                      }}
+                    >
+                      <option value="">Choose a template…</option>
+                      {copyFrom.map((d) => (
+                        <option key={d} value={d}>
+                          {designName(d)} · {(lists[d] ?? []).length} songs
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                {songs.length === 0 && <p className="empty">No songs yet. Add a few to start your playlist video.</p>}
+                <ol className="songs">
+                  {songs.map((song, i) => (
+                    <li key={song.id} className={i === current ? "on" : ""}>
+                      <button
+                        type="button"
+                        className="cover"
+                        title="Go to this song"
+                        aria-label={`Go to ${song.title}`}
+                        onClick={() => player.seek(songs.slice(0, i).reduce((sum, s) => sum + s.frames, 0))}
+                      >
+                        <PhotoChip photo={photos[song.id] || photo} />
+                        <span className="num">
+                          {i === current ? (
+                            <i className="eq" aria-hidden="true">
+                              <b />
+                              <b />
+                              <b />
+                            </i>
+                          ) : (
+                            i + 1
+                          )}
+                        </span>
+                      </button>
+                      <span className="stack">
+                        <input
+                          id={`song-${song.id}`}
+                          type="text"
+                          value={song.title}
+                          aria-label={`Title of song ${i + 1}`}
+                          onChange={(event) =>
+                            setSongs((list) =>
+                              list.map((s) => (s.id === song.id ? { ...s, title: event.target.value } : s)),
+                            )
+                          }
+                        />
+                        <small>
+                          <time>{clock(song.frames / FPS)}</time>
+                          {photos[song.id] && <span className="own"> · own photo</span>}
+                        </small>
+                      </span>
+                      <span className="act">
+                        <label
+                          className={`songphoto${photos[song.id] ? " has" : ""}`}
+                          title={photos[song.id] ? "Change this song's background" : "Own background for this song"}
+                        >
+                          <input
+                            type="file"
+                            accept="image/*"
+                            aria-label={`Background photo for ${song.title}`}
+                            onChange={(event) => {
+                              const file = event.target.files?.[0];
+                              if (file) void setSongPhoto(song, file);
+                              event.target.value = "";
+                            }}
+                          />
+                          <Icon name="image" />
+                        </label>
+                        {photos[song.id] && (
+                          <button
+                            type="button"
+                            className="icon"
+                            aria-label={`Use the main photo for ${song.title}`}
+                            title="Use the main photo"
+                            onClick={() => void setSongPhoto(song, null)}
+                          >
+                            <Icon name="remove" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="icon"
+                          aria-label={`Move ${song.title} up`}
+                          disabled={i === 0}
+                          onClick={() => move(i, -1)}
+                        >
+                          <Icon name="up" />
+                        </button>
+                        <button
+                          type="button"
+                          className="icon"
+                          aria-label={`Move ${song.title} down`}
+                          disabled={i === songs.length - 1}
+                          onClick={() => move(i, 1)}
+                        >
+                          <Icon name="down" />
+                        </button>
+                        <button
+                          type="button"
+                          className="icon"
+                          aria-label={`Remove ${song.title}`}
+                          onClick={() => remove(song, i)}
+                        >
+                          <Icon name="remove" />
+                        </button>
+                      </span>
+                    </li>
+                  ))}
+                </ol>
+              </section>
+            )}
+          </div>
+          <footer>
+            Your songs and photos stay in this browser. Nothing is uploaded.
+            {demo && " The demo picture, titles and music are samples."}
+          </footer>
+        </aside>
+
         <section className={`stage ${layout}`} aria-label="Preview">
           <div className="screen">
-            <canvas
-              ref={canvas}
-              width={1920}
-              height={1080}
-              role="img"
-              aria-label="Preview of the video. Drag to move the photo."
-              style={{ cursor: "grab", touchAction: "none" }}
-              onPointerDown={(event) => {
-                event.currentTarget.setPointerCapture(event.pointerId);
-                drag.current = { x: event.clientX, y: event.clientY };
+            <div className="frame">
+              <div className="framename">
+                <span>{portrait ? "TikTok 9:16" : "YouTube 16:9"}</span>
+                {!portrait && (
+                  <button
+                    type="button"
+                    aria-pressed={guide}
+                    title="22 columns × 13 rows, 60 px margin, 18 px gutter. Not part of the video."
+                    onClick={() => setGuide((on) => !on)}
+                  >
+                    Layout guide
+                  </button>
+                )}
+                <span>{portrait ? "1080 × 1920" : "1920 × 1080"}</span>
+              </div>
+              <div className="sheet">
+                <canvas
+                  ref={canvas}
+                  width={1920}
+                  height={1080}
+                  role="img"
+                  aria-label="Preview of the video. Drag to move the photo."
+                  style={{
+                    cursor:
+                      tool !== "move"
+                        ? "crosshair"
+                        : hoverEl
+                          ? "move"
+                          : !layered || hoverLayer === "photo"
+                            ? "grab"
+                            : hoverLayer === "credit" || hoverLayer === "title" || hoverLayer === "list"
+                              ? "move"
+                              : hoverLayer
+                                ? "pointer"
+                                : "default",
+                    touchAction: "none",
+                  }}
+                  onPointerDown={(event) => {
+                    // Drawing tools: a drag draws a new element there; a click puts one of the usual size.
+                    const p = designPoint(event.clientX, event.clientY);
+                    if (tool !== "move") {
+                      capture(event);
+                      const el =
+                        tool === "text"
+                          ? (() => {
+                              const box = textBox({ text: "Text", size: 48 }, elFont);
+                              return { ...newElement("text", p.x, p.y - box.h / 2, box.w, box.h) };
+                            })()
+                          : newElement(tool, p.x, p.y, 0, 0);
+                      upsert(el);
+                      setSelEl(el.id);
+                      setTab("Design");
+                      elDrag.current = { mode: "create", id: el.id, x: p.x, y: p.y, orig: el, moved: false };
+                      return;
+                    }
+                    // Your elements are on top of everything: they are picked first.
+                    const hitEl = elementAt(shownElements, p.x, p.y, 4 * p.per);
+                    if (hitEl) {
+                      capture(event);
+                      setSelEl(hitEl.id);
+                      setTab("Design");
+                      elDrag.current = { mode: "move", id: hitEl.id, x: p.x, y: p.y, orig: hitEl, moved: false };
+                      return;
+                    }
+                    setSelEl(null);
+                    // Play Card 16:9: a click selects the layer; only the photo card drags its photo.
+                    if (layered) {
+                      const hit = layerAt(event.currentTarget, event.clientX, event.clientY);
+                      pick(hit ?? "page");
+                      // The title and the line below the name are dragged to where you want them.
+                      if (hit === "credit" || hit === "title" || hit === "list") {
+                        capture(event);
+                        const [cx, cy] =
+                          hit === "title"
+                            ? [vtype.titleX ?? 0, vtype.titleY ?? 0]
+                            : hit === "list"
+                              ? [vtype.listX ?? 0, vtype.listY ?? 0]
+                              : [vtype.creditX, vtype.creditY];
+                        textDrag.current = { which: hit, x: event.clientX, y: event.clientY, cx, cy };
+                        return;
+                      }
+                      if (hit !== "photo") return;
+                    }
+                    capture(event);
+                    drag.current = { x: event.clientX, y: event.clientY };
+                  }}
+                  onPointerLeave={() => !drag.current && setHoverLayer(null)}
+                  onPointerMove={(event) => {
+                    if (elDrag.current) {
+                      dragElement(event.clientX, event.clientY, event.shiftKey);
+                      return;
+                    }
+                    if (tool === "move" && shownElements.length) {
+                      const p = designPoint(event.clientX, event.clientY);
+                      const over = elementAt(shownElements, p.x, p.y, 4 * p.per)?.id ?? null;
+                      if (over !== hoverEl) setHoverEl(over);
+                      if (over) return;
+                    }
+                    const moving = textDrag.current;
+                    if (moving) {
+                      // Preview pixels to the 1280 × 720 design pixels the X and Y boxes use.
+                      const per = 1280 / event.currentTarget.getBoundingClientRect().width;
+                      const nx = Math.round(moving.cx + (event.clientX - moving.x) * per);
+                      const ny = Math.round(moving.cy + (event.clientY - moving.y) * per);
+                      editType(
+                        moving.which === "title"
+                          ? { titleX: nx, titleY: ny }
+                          : moving.which === "list"
+                            ? { listX: nx, listY: ny }
+                            : { creditX: nx, creditY: ny },
+                      );
+                      return;
+                    }
+                    if (layered && !drag.current)
+                      setHoverLayer(layerAt(event.currentTarget, event.clientX, event.clientY));
+                    const last = drag.current;
+                    if (!last || !shownPhoto) return;
+                    const rect = event.currentTarget.getBoundingClientRect();
+                    const dx = (event.clientX - last.x) / rect.width;
+                    const dy = (event.clientY - last.y) / rect.height;
+                    drag.current = { x: event.clientX, y: event.clientY };
+                    const aspect = layout === "portrait" ? 9 / 16 : 16 / 9;
+                    const own = songs[current];
+                    const shown = (own && photos[own.id]) || shownPhoto;
+                    const ratio = shown.width / shown.height;
+                    const move = (frame: PhotoFrame): PhotoFrame => {
+                      const wide = Math.max(1, ratio / aspect) * frame.zoom - 1;
+                      const tall = Math.max(1, aspect / ratio) * frame.zoom - 1;
+                      const step = (value: number, delta: number, room: number) =>
+                        room > 0.001 ? Math.min(1, Math.max(0, value - delta / room)) : value;
+                      return { ...frame, x: step(frame.x, dx, wide), y: step(frame.y, dy, tall) };
+                    };
+                    // A song with its own settings is moved alone; otherwise all songs move together.
+                    if (own && (own.frame || scope === "song"))
+                      patchSong(own.id, { frame: move(own.frame ?? settings.photo) });
+                    else editFrame(move(vframe));
+                  }}
+                  onPointerUp={() => {
+                    endElementDrag();
+                    drag.current = null;
+                    textDrag.current = null;
+                  }}
+                  onPointerCancel={() => {
+                    endElementDrag();
+                    drag.current = null;
+                    textDrag.current = null;
+                  }}
+                />
+                {(selElement || hoverEl) && (
+                  <div className="el-overlay" aria-hidden="true">
+                    {hoverEl &&
+                      hoverEl !== selEl &&
+                      shownElements
+                        .filter((e) => e.id === hoverEl)
+                        .map((e) => <i key={e.id} className="el-hover" style={elStyle(e)} />)}
+                    {selElement && (
+                      <div className={`el-box${selElement.kind === "line" ? " line" : ""}`} style={elStyle(selElement)}>
+                        {handlesOf(selElement).map((h) => (
+                          <span
+                            key={h}
+                            className={`el-handle ${h}`}
+                            onPointerDown={(event) => {
+                              event.stopPropagation();
+                              capture(event);
+                              const p = designPoint(event.clientX, event.clientY);
+                              elDrag.current = {
+                                mode: "resize",
+                                handle: h,
+                                id: selElement.id,
+                                x: p.x,
+                                y: p.y,
+                                orig: selElement,
+                                moved: false,
+                              };
+                            }}
+                            onPointerMove={(event) => dragElement(event.clientX, event.clientY, event.shiftKey)}
+                            onPointerUp={endElementDrag}
+                            onPointerCancel={endElementDrag}
+                          />
+                        ))}
+                        <em className="el-size">
+                          {selElement.kind === "line"
+                            ? `${Math.round(selElement.w)}`
+                            : `${Math.round(selElement.w)} × ${Math.round(selElement.h)}`}
+                        </em>
+                      </div>
+                    )}
+                  </div>
+                )}
+                {layered && (
+                  <div className="selection" aria-hidden="true">
+                    {hoverLayer && hoverLayer !== (activeNode === "credit" ? "credit" : sel) && (
+                      <i className="hover" style={percent(layerRects[hoverLayer])} />
+                    )}
+                    {activeNode === "credit" ? (
+                      <i className="picked" style={percent(layerRects.credit)}>
+                        <span>
+                          Line below the name · X {vtype.creditX} Y {vtype.creditY}
+                        </span>
+                      </i>
+                    ) : (
+                      sel && (
+                        <i className="picked" style={percent(layerRects[sel])}>
+                          <span>
+                            {LAYER_LIST.find(([id]) => id === sel)?.[1]}
+                            {sel === "title" && ` · X ${vtype.titleX ?? 0} Y ${vtype.titleY ?? 0}`}
+                            {sel === "list" && ` · X ${vtype.listX ?? 0} Y ${vtype.listY ?? 0}`}
+                          </span>
+                        </i>
+                      )
+                    )}
+                  </div>
+                )}
+                {guide && !portrait && (
+                  <div className="guide" aria-hidden="true">
+                    {GUIDE.columns.map((r, i) => (
+                      <i key={`c${i}`} className="column" style={percent(r)} />
+                    ))}
+                    {GUIDE.rows.map((r, i) => (
+                      <i key={`r${i}`} className="row" style={percent(r)} />
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+            <Toolbar tool={tool} onTool={setTool} onImage={() => imageInput.current?.click()} />
+            <input
+              ref={imageInput}
+              type="file"
+              accept="image/*"
+              hidden
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = "";
+                if (file) void placeImage(file);
+                else replaceFor.current = null;
               }}
-              onPointerMove={(event) => {
-                const last = drag.current;
-                if (!last || !photo) return;
-                const rect = event.currentTarget.getBoundingClientRect();
-                const dx = (event.clientX - last.x) / rect.width;
-                const dy = (event.clientY - last.y) / rect.height;
-                drag.current = { x: event.clientX, y: event.clientY };
-                const aspect = layout === "portrait" ? 9 / 16 : 16 / 9;
-                const own = songs[current];
-                const shown = (own && photos[own.id]) || photo;
-                const ratio = shown.width / shown.height;
-                const move = (frame: PhotoFrame): PhotoFrame => {
-                  const wide = Math.max(1, ratio / aspect) * frame.zoom - 1;
-                  const tall = Math.max(1, aspect / ratio) * frame.zoom - 1;
-                  const step = (value: number, delta: number, room: number) =>
-                    room > 0.001 ? Math.min(1, Math.max(0, value - delta / room)) : value;
-                  return { ...frame, x: step(frame.x, dx, wide), y: step(frame.y, dy, tall) };
-                };
-                // A song with its own settings is moved alone; otherwise all songs move together.
-                if (own && (own.frame || scope === "song"))
-                  patchSong(own.id, { frame: move(own.frame ?? settings.photo) });
-                else setSettings((s) => ({ ...s, photo: move(s.photo) }));
-              }}
-              onPointerUp={() => (drag.current = null)}
-              onPointerCancel={() => (drag.current = null)}
             />
             {!ready && <p className="loading">Loading the demo…</p>}
           </div>
-          <div className="transport">
-            <button
-              type="button"
-              className="play"
-              disabled={!songs.length}
-              aria-label={playing ? "Pause" : "Play"}
-              onClick={player.toggle}
-            >
-              <Icon name={playing ? "pause" : "play"} />
-            </button>
-            <div className="timeline">
-              <div className="blocks" aria-hidden="true">
-                {songs.map((song, i) => (
-                  <i
-                    key={song.id}
-                    style={{ flexGrow: song.frames, background: i === current ? theme.from : undefined }}
+          <div className="transport" style={widths.bottom ? { height: widths.bottom } : undefined}>
+            <div
+              className="resizer bottom"
+              role="separator"
+              aria-orientation="horizontal"
+              aria-label="Height of the timeline"
+              aria-valuemin={TIMELINE_MIN}
+              aria-valuemax={TIMELINE_MAX}
+              aria-valuenow={widths.bottom ?? undefined}
+              tabIndex={0}
+              title="Drag up or down to resize. Double-click for the usual height."
+              onPointerDown={(event) => {
+                capture(event);
+                const box = event.currentTarget.parentElement!.getBoundingClientRect();
+                timelineDrag.current = { y: event.clientY, h: box.height };
+                document.body.classList.add("resizing-rows");
+              }}
+              onPointerMove={(event) => {
+                const d = timelineDrag.current;
+                if (!d) return;
+                const h = Math.round(Math.min(TIMELINE_MAX, Math.max(TIMELINE_MIN, d.h - (event.clientY - d.y))));
+                setWidths((w) => ({ ...w, bottom: h }));
+              }}
+              onPointerUp={() => {
+                timelineDrag.current = null;
+                document.body.classList.remove("resizing-rows");
+              }}
+              onPointerCancel={() => {
+                timelineDrag.current = null;
+                document.body.classList.remove("resizing-rows");
+              }}
+              onDoubleClick={() => setWidths((w) => ({ ...w, bottom: null }))}
+              onKeyDown={(event) => {
+                if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+                event.preventDefault();
+                const now = widths.bottom ?? event.currentTarget.parentElement!.getBoundingClientRect().height;
+                const h = now + (event.key === "ArrowUp" ? 16 : -16);
+                setWidths((w) => ({ ...w, bottom: Math.min(TIMELINE_MAX, Math.max(TIMELINE_MIN, h)) }));
+              }}
+            />
+            <Timeline
+              songs={songs}
+              current={current}
+              colour={theme.from}
+              position={position}
+              total={total}
+              playing={playing}
+              onSeek={(frame) => {
+                shortEnd.current = null;
+                player.seek(frame);
+              }}
+              lead={
+                <>
+                  <button
+                    type="button"
+                    className="play"
+                    disabled={!songs.length}
+                    aria-label={playing ? "Pause" : "Play"}
+                    onClick={player.toggle}
                   >
-                    {song.title}
-                  </i>
-                ))}
-                <b style={{ left: `${total > 1 ? (position / (total - 1)) * 100 : 0}%` }} />
-              </div>
-              <input
-                id="seek"
-                type="range"
-                min={0}
-                max={Math.max(1, total - 1)}
-                value={position}
-                aria-label="Position in the video"
-                aria-valuetext={`${clock(position / FPS)} of ${clock(total / FPS)}`}
-                onChange={(event) => {
-                  shortEnd.current = null;
-                  player.seek(Number(event.target.value));
-                }}
-              />
-            </div>
-            <output>
-              {clock(Math.floor(position / FPS))} / {clock(total / FPS)}
-            </output>
+                    <Icon name={playing ? "pause" : "play"} />
+                  </button>
+                  <output>
+                    {clock(Math.floor(position / FPS))} / {clock(total / FPS)}
+                  </output>
+                </>
+              }
+              tracks={tracks}
+              picked={activeTrack}
+              onPick={(id) => {
+                if (layered) pick(id);
+                else {
+                  setPickedTrack(id);
+                  setTab("Design");
+                  // Its animation settings are at the end of the Design tab.
+                  setTimeout(() => document.getElementById("anim-in")?.scrollIntoView({ block: "center" }), 60);
+                }
+              }}
+              onClip={(id, start, end) => editClip(id, { start, end })}
+              onToggle={toggleHidden}
+            />
           </div>
         </section>
 
-        <aside aria-label="Settings">
+        <aside className="right" aria-label="Design settings">
+          <Resizer side="right" width={widths.right} onChange={(right) => setWidths((w) => ({ ...w, right }))} />
           <div className="tabs" role="tablist">
             {TABS.filter((name) => name !== "Short" || clip).map((name) => (
               <button
@@ -516,127 +1977,6 @@ export const App = () => {
             ))}
           </div>
           <div className="panel" id="tab-panel" role="tabpanel" aria-labelledby={`tab-${tab}`}>
-            {tab === "Templates" && (
-              <>
-                <ul className="templates">
-                  {TEMPLATES.map((t) => templateCard(t, false))}
-                  {mine.map((t) => templateCard(t, true))}
-                </ul>
-                <form
-                  className="save"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    saveTemplate();
-                  }}
-                >
-                  <Field
-                    id="template-name"
-                    label="Save this style as your own template"
-                    value={templateName}
-                    onChange={setTemplateName}
-                  />
-                  <button type="submit">Save template</button>
-                </form>
-              </>
-            )}
-
-            {tab === "Songs" && (
-              <>
-                <label className="upload">
-                  <input
-                    id="add-songs"
-                    type="file"
-                    accept="audio/*,.mp3,.wav,.m4a,.flac,.ogg"
-                    multiple
-                    disabled={Boolean(adding)}
-                    onChange={(event) => {
-                      if (event.target.files) void addFiles(event.target.files);
-                      event.target.value = "";
-                    }}
-                  />
-                  <strong>{adding || "Add songs"}</strong>
-                  <span>
-                    {adding
-                      ? "Long songs take a few seconds"
-                      : demo
-                        ? "MP3, WAV or M4A. Your songs replace the demo music."
-                        : "MP3, WAV or M4A. You can also drop files anywhere."}
-                  </span>
-                </label>
-                <ol className="songs">
-                  {songs.map((song, i) => (
-                    <li key={song.id} className={i === current ? "on" : ""}>
-                      <input
-                        id={`song-${song.id}`}
-                        type="text"
-                        value={song.title}
-                        aria-label={`Title of song ${i + 1}`}
-                        onChange={(event) =>
-                          setSongs((list) =>
-                            list.map((s) => (s.id === song.id ? { ...s, title: event.target.value } : s)),
-                          )
-                        }
-                      />
-                      <time>{clock(song.frames / FPS)}</time>
-                      <label
-                        className={`songphoto${photos[song.id] ? " has" : ""}`}
-                        title={photos[song.id] ? "Change this song's background" : "Own background for this song"}
-                      >
-                        <input
-                          type="file"
-                          accept="image/*"
-                          aria-label={`Background photo for ${song.title}`}
-                          onChange={(event) => {
-                            const file = event.target.files?.[0];
-                            if (file) void setSongPhoto(song, file);
-                            event.target.value = "";
-                          }}
-                        />
-                        {photos[song.id] ? "Photo ✓" : "Photo"}
-                      </label>
-                      {photos[song.id] && (
-                        <button
-                          type="button"
-                          className="icon"
-                          aria-label={`Use the main photo for ${song.title}`}
-                          title="Use the main photo"
-                          onClick={() => void setSongPhoto(song, null)}
-                        >
-                          <Icon name="remove" />
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        className="icon"
-                        aria-label={`Move ${song.title} up`}
-                        disabled={i === 0}
-                        onClick={() => move(i, -1)}
-                      >
-                        <Icon name="up" />
-                      </button>
-                      <button
-                        type="button"
-                        className="icon"
-                        aria-label={`Move ${song.title} down`}
-                        disabled={i === songs.length - 1}
-                        onClick={() => move(i, 1)}
-                      >
-                        <Icon name="down" />
-                      </button>
-                      <button
-                        type="button"
-                        className="icon"
-                        aria-label={`Remove ${song.title}`}
-                        onClick={() => remove(song, i)}
-                      >
-                        <Icon name="remove" />
-                      </button>
-                    </li>
-                  ))}
-                </ol>
-              </>
-            )}
-
             {tab === "Short" && clip && (
               <ShortPanel
                 songs={songs}
@@ -654,202 +1994,974 @@ export const App = () => {
             )}
 
             {tab === "Text" && (
-              <>
+              <div className="texttab">
                 {scopeBar}
-                <Field
-                  id="title"
-                  label="Artist or playlist name"
-                  value={vwords.title}
-                  onChange={(title) => editWords({ title })}
-                />
-                <Field
-                  id="subtitle"
-                  label="Line below the name"
-                  value={vwords.subtitle}
-                  onChange={(subtitle) => editWords({ subtitle })}
-                />
-                <Field
-                  id="eyebrow"
-                  label="Small line above the name"
-                  value={vwords.eyebrow}
-                  onChange={(eyebrow) => editWords({ eyebrow })}
-                />
-                <Field
-                  id="now"
-                  label="Label on the current song"
-                  value={vwords.nowPlaying}
-                  onChange={(nowPlaying) => editWords({ nowPlaying })}
-                />
-                <Field
-                  id="list"
-                  label="Heading of the song list"
-                  value={vwords.listLabel}
-                  onChange={(listLabel) => editWords({ listLabel })}
-                />
-                <Field
-                  id="left"
-                  label="Left text above the bars"
-                  value={vwords.spectrumLabel}
-                  onChange={(spectrumLabel) => editWords({ spectrumLabel })}
-                />
-                <Field
-                  id="right"
-                  label="Right text above the bars"
-                  value={vwords.qualityLabel}
-                  onChange={(qualityLabel) => editWords({ qualityLabel })}
-                />
-                <Options
-                  name="khmer"
-                  label="Khmer font"
-                  value={vlook.khmerFont}
-                  options={[
-                    ["kantumruy", "Kantumruy Pro"],
-                    ["noto", "Noto Sans Khmer"],
-                  ]}
-                  onChange={(khmerFont) => editLook({ khmerFont })}
-                />
-              </>
+                {/* Play Card shows only the texts it draws; other templates show all of them. */}
+                <Group title="Headline">
+                  <div className={play && !portrait ? "textxy" : "textone"}>
+                    <TextRow
+                      id="title"
+                      icon="T"
+                      label="Artist or playlist name"
+                      value={vwords.title}
+                      onChange={(title) => editWords({ title })}
+                    />
+                    {play && !portrait && (
+                      <>
+                        <NumberField
+                          id="title-x"
+                          icon="X"
+                          label="Move the title right (+) or left (−)"
+                          unit="px"
+                          value={vtype.titleX ?? 0}
+                          onChange={(titleX) => editType({ titleX })}
+                        />
+                        <NumberField
+                          id="title-y"
+                          icon="Y"
+                          label="Move the title down (+) or up (−)"
+                          unit="px"
+                          value={vtype.titleY ?? 0}
+                          onChange={(titleY) => editType({ titleY })}
+                        />
+                      </>
+                    )}
+                  </div>
+                  {!(play && portrait) && (
+                    <div className={play && !portrait ? "textxy" : "textone"}>
+                      <TextRow
+                        id="subtitle"
+                        icon="t"
+                        label="Line below the name"
+                        value={vwords.subtitle}
+                        onChange={(subtitle) => editWords({ subtitle })}
+                      />
+                      {play && !portrait && (
+                        <>
+                          <NumberField
+                            id="credit-x"
+                            icon="X"
+                            label="Move the line below the name right (+) or left (−)"
+                            unit="px"
+                            value={vtype.creditX}
+                            onChange={(creditX) => editType({ creditX })}
+                          />
+                          <NumberField
+                            id="credit-y"
+                            icon="Y"
+                            label="Move the line below the name down (+) or up (−)"
+                            unit="px"
+                            value={vtype.creditY}
+                            onChange={(creditY) => editType({ creditY })}
+                          />
+                        </>
+                      )}
+                    </div>
+                  )}
+                  {!play && (
+                    <TextRow
+                      id="eyebrow"
+                      icon="t"
+                      label="Small line above the name"
+                      value={vwords.eyebrow}
+                      onChange={(eyebrow) => editWords({ eyebrow })}
+                    />
+                  )}
+                </Group>
+                {!(play && portrait) && (
+                  <Group title="Song list">
+                    <div className={play && !portrait ? "textxy" : "textone"}>
+                      <TextRow
+                        id="now"
+                        icon="▶"
+                        label="Label on the playing song"
+                        value={vwords.nowPlaying}
+                        onChange={(nowPlaying) => editWords({ nowPlaying })}
+                      />
+                      {play && !portrait && (
+                        <>
+                          <NumberField
+                            id="list-x"
+                            icon="X"
+                            label="Move the song list right (+) or left (−)"
+                            unit="px"
+                            value={vtype.listX ?? 0}
+                            onChange={(listX) => editType({ listX })}
+                          />
+                          <NumberField
+                            id="list-y"
+                            icon="Y"
+                            label="Move the song list down (+) or up (−)"
+                            unit="px"
+                            value={vtype.listY ?? 0}
+                            onChange={(listY) => editType({ listY })}
+                          />
+                        </>
+                      )}
+                    </div>
+                    {!play && (
+                      <TextRow
+                        id="list"
+                        icon="≡"
+                        label="Heading of the song list"
+                        value={vwords.listLabel}
+                        onChange={(listLabel) => editWords({ listLabel })}
+                      />
+                    )}
+                  </Group>
+                )}
+                {!play && (
+                  <Group title="Above the bars">
+                    <TextRow
+                      id="left"
+                      icon="◧"
+                      label="Left text"
+                      value={vwords.spectrumLabel}
+                      onChange={(spectrumLabel) => editWords({ spectrumLabel })}
+                    />
+                    <TextRow
+                      id="right"
+                      icon="◨"
+                      label="Right text"
+                      value={vwords.qualityLabel}
+                      onChange={(qualityLabel) => editWords({ qualityLabel })}
+                    />
+                  </Group>
+                )}
+                {play && (
+                  <Group title="Typography">
+                    <Options name="text-layer" label="Text" value={layer} options={TEXT_LAYERS} onChange={setLayer} />
+                    <datalist id="font-names">
+                      {fontNames.map((name) => (
+                        <option key={name} value={name} />
+                      ))}
+                    </datalist>
+                    <TextRow
+                      id="layer-font"
+                      icon="Aa"
+                      label="Font"
+                      list="font-names"
+                      placeholder={vlook.khmerFont === "noto" ? "Noto Sans Khmer" : "Kantumruy Pro"}
+                      value={vstyle.font}
+                      onChange={(font) => editStyle({ font })}
+                    />
+                    <TextRow
+                      id="layer-latin"
+                      icon="Ab"
+                      label="English letters and numbers"
+                      list="font-names"
+                      placeholder="Same font as above"
+                      value={vstyle.latinFont ?? ""}
+                      onChange={(latinFont) => editStyle({ latinFont })}
+                    />
+                    <div className={`pair${layer === "list" ? " three" : ""}`}>
+                      <NumberField
+                        id="layer-size"
+                        icon="T"
+                        label={layer === "title" ? "Size (largest; shrinks to fit)" : "Size"}
+                        unit="px"
+                        min={6}
+                        max={200}
+                        value={vstyle.size}
+                        onChange={(size) => editStyle({ size })}
+                      />
+                      <NumberField
+                        id="layer-spacing"
+                        icon="↔"
+                        label="Letter spacing"
+                        unit="%"
+                        min={-10}
+                        max={60}
+                        value={vstyle.letterSpacing}
+                        onChange={(letterSpacing) => editStyle({ letterSpacing })}
+                      />
+                      {layer === "list" && (
+                        <NumberField
+                          id="layer-line"
+                          icon="↕"
+                          label="Line height"
+                          unit="%"
+                          min={100}
+                          max={300}
+                          value={vstyle.lineHeight}
+                          onChange={(lineHeight) => editStyle({ lineHeight })}
+                        />
+                      )}
+                    </div>
+                    <div className="subhead">
+                      <span>Stroke</span>
+                      <button
+                        type="button"
+                        className="icon"
+                        aria-label={vstyle.stroke > 0 ? "Hide the stroke" : "Show the stroke"}
+                        title={vstyle.stroke > 0 ? "Hide the stroke" : "Show the stroke"}
+                        onClick={() => editStyle({ stroke: vstyle.stroke > 0 ? 0 : 0.5 })}
+                      >
+                        {vstyle.stroke > 0 ? "−" : "+"}
+                      </button>
+                    </div>
+                    {vstyle.stroke > 0 && (
+                      <>
+                        <div className="fillrow strokerow">
+                          <label
+                            className="chip picker"
+                            title="Pick the stroke colour"
+                            style={{
+                              background: vstyle.strokeColor ?? "#000000",
+                              opacity: 0.35 + vstyle.stroke * 0.65,
+                            }}
+                          >
+                            <input
+                              type="color"
+                              aria-label="Stroke colour"
+                              value={vstyle.strokeColor ?? "#000000"}
+                              onChange={(event) => editStyle({ strokeColor: event.target.value })}
+                            />
+                          </label>
+                          <HexInput
+                            id="layer-stroke-colour"
+                            label="Stroke colour code"
+                            value={vstyle.strokeColor ?? "#000000"}
+                            onChange={(strokeColor) => editStyle({ strokeColor })}
+                          />
+                          <NumberField
+                            id="layer-stroke"
+                            label="Stroke opacity"
+                            icon="◐"
+                            unit="%"
+                            min={1}
+                            max={100}
+                            value={Math.round(vstyle.stroke * 100)}
+                            onChange={(stroke) => editStyle({ stroke: Math.max(1, Math.min(100, stroke)) / 100 })}
+                          />
+                        </div>
+                        <div className="pair">
+                          <NumberField
+                            id="layer-stroke-width"
+                            icon="≡"
+                            label="Stroke weight"
+                            unit="px"
+                            min={0}
+                            max={20}
+                            step={0.5}
+                            value={vstyle.strokeWidth ?? 1}
+                            onChange={(strokeWidth) => editStyle({ strokeWidth: Math.max(0, strokeWidth) })}
+                          />
+                          <Options
+                            name="stroke-align"
+                            label="Position"
+                            value={vstyle.strokeAlign ?? "center"}
+                            options={[
+                              ["outside", "Outside"],
+                              ["center", "Center"],
+                            ]}
+                            onChange={(strokeAlign) => editStyle({ strokeAlign })}
+                          />
+                        </div>
+                      </>
+                    )}
+                    <Options
+                      name="khmer"
+                      label="If a font is not installed, use"
+                      value={vlook.khmerFont}
+                      options={[
+                        ["kantumruy", "Kantumruy Pro"],
+                        ["noto", "Noto Sans Khmer"],
+                      ]}
+                      onChange={(khmerFont) => editLook({ khmerFont })}
+                    />
+                    <div className="textlinks">
+                      <button
+                        type="button"
+                        className="link"
+                        title="Each text has its own font, like a layer in Figma. Leave a font empty to use the one below it."
+                        onClick={() => void listFonts()}
+                      >
+                        My fonts
+                      </button>
+                      <button
+                        type="button"
+                        className="link"
+                        title="Sizes are in the 1280 × 720 design."
+                        onClick={() => editLook({ type: PLAY_TYPE })}
+                      >
+                        Reset to design
+                      </button>
+                    </div>
+                  </Group>
+                )}
+                {/* Play Card sets its fonts in Typography, so the font is chosen in one place only. */}
+                {vlook.design !== "play" && (
+                  <Group title="Font">
+                    <Options
+                      name="khmer"
+                      label="Khmer font"
+                      value={vlook.khmerFont}
+                      options={[
+                        ["kantumruy", "Kantumruy Pro"],
+                        ["noto", "Noto Sans Khmer"],
+                      ]}
+                      onChange={(khmerFont) => editLook({ khmerFont })}
+                    />
+                  </Group>
+                )}
+              </div>
             )}
 
-            {tab === "Style" && (
+            {tab === "Design" && selElement && (
+              <ElementPanel
+                element={selElement}
+                index={shownElements.indexOf(selElement)}
+                count={shownElements.length}
+                onChange={(change) => patchEl(selElement.id, change)}
+                onText={(change) => editText(selElement.id, change)}
+                onOrder={(by) => orderEl(selElement.id, by)}
+                onDuplicate={() => duplicateEl(selElement.id)}
+                onDelete={() => removeEl(selElement.id)}
+                onReplace={() => {
+                  replaceFor.current = selElement.id;
+                  imageInput.current?.click();
+                }}
+                onClose={() => setSelEl(null)}
+              />
+            )}
+            {tab === "Design" && !selElement && (
               <>
                 {scopeBar}
-                <label className="upload">
-                  <input
-                    id="add-photo"
-                    type="file"
-                    accept="image/*"
-                    onChange={(event) => {
-                      const files = event.target.files;
-                      if (files?.length) {
-                        if (ownSong && files[0].type.startsWith("image/")) void setSongPhoto(ownSong, files[0]);
-                        else void addFiles(files);
-                      }
-                      event.target.value = "";
-                    }}
-                  />
-                  <strong>Change photo</strong>
-                  <span>1920 × 1080 or larger looks best</span>
-                </label>
-                <Slider
-                  id="photo-zoom"
-                  label="Crop: zoom (or drag the preview)"
-                  min={1}
-                  max={3}
-                  value={vframe.zoom}
-                  onChange={(zoom) => editFrame({ zoom })}
-                />
-                <Slider id="photo-x" label="Photo left / right" value={vframe.x} onChange={(x) => editFrame({ x })} />
-                <Slider id="photo-y" label="Photo up / down" value={vframe.y} onChange={(y) => editFrame({ y })} />
-                <Slider
-                  id="dim"
-                  label="Darken photo"
-                  max={0.8}
-                  value={ownSong?.dim ?? vlook.dim}
-                  onChange={(dim) => (ownSong ? patchSong(ownSong.id, { dim }) : editLook({ dim }))}
-                />
-
-                <fieldset className="swatches">
-                  <legend>Colour</legend>
-                  <div>
-                    {(Object.keys(THEMES) as Exclude<ThemeId, "custom">[]).map((id) => (
+                {layered && (
+                  <div className="selhead">
+                    <div className="selrow">
+                      <span className="selicon" aria-hidden="true">
+                        {LAYER_LIST.find(([id]) => id === sel)?.[2]}
+                      </span>
+                      <span className="selname">{activeNode === "page" ? "Page" : activeName}</span>
+                      {activeNode === "page" ? (
+                        <span className="selsize">{portrait ? "1080 × 1920" : "1920 × 1080"}</span>
+                      ) : (
+                        <button type="button" className="link" onClick={() => pick("page")}>
+                          Back to page
+                        </button>
+                      )}
+                    </div>
+                    {activeNode === "page" && (
+                      <p className="hint small">Click a card in the preview, or a layer in Layers, to edit it.</p>
+                    )}
+                  </div>
+                )}
+                {show("photo") && (
+                  <Group title="Photo">
+                    <div className="fillrow">
+                      <PhotoChip photo={(ownSong && photos[ownSong.id]) || shownPhoto} />
+                      <span>
+                        {ownSong && photos[ownSong.id] ? "Song photo" : ownPhoto ? "Own photo" : "Shared photo"}
+                        <small>
+                          {ownSong && photos[ownSong.id]
+                            ? ownSong.title
+                            : ownPhoto
+                              ? `${designName(design)} only`
+                              : "Default"}
+                        </small>
+                      </span>
+                      <label className="button">
+                        <input
+                          id="add-photo"
+                          type="file"
+                          accept="image/*"
+                          onChange={(event) => {
+                            const files = event.target.files;
+                            if (files?.length) {
+                              if (ownSong && files[0].type.startsWith("image/")) void setSongPhoto(ownSong, files[0]);
+                              else if (files[0].type.startsWith("image/")) {
+                                void setTemplatePhoto(files[0]).then((ok) => {
+                                  if (!ok) setNotice({ text: `${files[0].name} could not be opened as a picture.` });
+                                });
+                              } else void addFiles(files);
+                            }
+                            event.target.value = "";
+                          }}
+                        />
+                        Replace
+                      </label>
+                      {ownPhoto && !(ownSong && photos[ownSong.id]) && (
+                        <button
+                          type="button"
+                          className="icon"
+                          aria-label="Use the shared photo again"
+                          title="Use the shared photo again"
+                          onClick={() => void setTemplatePhoto(null)}
+                        >
+                          <Icon name="remove" />
+                        </button>
+                      )}
+                    </div>
+                    <Slider
+                      id="photo-zoom"
+                      label="Zoom"
+                      min={1}
+                      max={3}
+                      value={vframe.zoom}
+                      onChange={(zoom) => editFrame({ zoom })}
+                    />
+                    <Slider id="photo-x" label="X" value={vframe.x} onChange={(x) => editFrame({ x })} />
+                    <Slider id="photo-y" label="Y" value={vframe.y} onChange={(y) => editFrame({ y })} />
+                    <Slider
+                      id="dim"
+                      label="Darken"
+                      max={1}
+                      value={ownSong?.dim ?? vlook.dim}
+                      onChange={(dim) => (ownSong ? patchSong(ownSong.id, { dim }) : editLook({ dim }))}
+                    />
+                    <p className="hint small">
+                      {ownSong
+                        ? "Replace gives only this song its own photo."
+                        : `Replace changes the photo of ${designName(design)} only. Drag the preview to move it.`}
+                    </p>
+                  </Group>
+                )}
+                {show(null) && (
+                  <Group title="Colour">
+                    <fieldset className="swatches">
+                      <legend>Colour</legend>
+                      <div>
+                        {(Object.keys(THEMES) as Exclude<ThemeId, "custom">[]).map((id) => (
+                          <label
+                            key={id}
+                            style={{ background: `linear-gradient(90deg, ${THEMES[id].from}, ${THEMES[id].to})` }}
+                          >
+                            <input
+                              type="radio"
+                              name="theme"
+                              checked={vlook.theme === id}
+                              aria-label={id}
+                              onChange={() => editLook({ theme: id })}
+                            />
+                          </label>
+                        ))}
+                        <label
+                          className="custom"
+                          title="Your own colour"
+                          style={{
+                            background:
+                              vlook.theme === "custom"
+                                ? vlook.accent
+                                : "conic-gradient(#ff5f6d, #ffc371, #f9f871, #4ade80, #38bdf8, #a78bfa, #ff5f6d)",
+                          }}
+                        >
+                          <input
+                            id="accent"
+                            type="color"
+                            value={vlook.accent}
+                            aria-label="Your own colour"
+                            data-on={vlook.theme === "custom"}
+                            onClick={() => editLook({ theme: "custom" })}
+                            onChange={(event) => editLook({ theme: "custom", accent: event.target.value })}
+                          />
+                        </label>
+                      </div>
+                    </fieldset>
+                    <div className="fillrow colourrow">
                       <label
-                        key={id}
-                        style={{ background: `linear-gradient(90deg, ${THEMES[id].from}, ${THEMES[id].to})` }}
+                        className="chip picker"
+                        title="Pick a colour"
+                        style={{
+                          background: `linear-gradient(135deg, ${themeOf(vlook).from}, ${themeOf(vlook).to})`,
+                        }}
                       >
                         <input
-                          type="radio"
-                          name="theme"
-                          checked={vlook.theme === id}
-                          aria-label={id}
-                          onChange={() => editLook({ theme: id })}
+                          type="color"
+                          aria-label="Pick a colour"
+                          value={themeOf(vlook).from}
+                          onChange={(event) => editLook({ theme: "custom", accent: event.target.value })}
                         />
                       </label>
-                    ))}
-                    <label className="custom" style={{ background: vlook.accent }}>
-                      <input
-                        id="accent"
-                        type="color"
-                        value={vlook.accent}
-                        aria-label="Your own colour"
-                        data-on={vlook.theme === "custom"}
-                        onClick={() => editLook({ theme: "custom" })}
-                        onChange={(event) => editLook({ theme: "custom", accent: event.target.value })}
+                      <span>
+                        {vlook.theme === "custom" ? "Own colour" : vlook.theme[0].toUpperCase() + vlook.theme.slice(1)}
+                        <small>Colour code</small>
+                      </span>
+                      <HexInput
+                        id="colour-code"
+                        label="Colour code"
+                        value={themeOf(vlook).from}
+                        onChange={(accent) => editLook({ theme: "custom", accent })}
                       />
-                      <span>Own</span>
-                    </label>
-                  </div>
-                </fieldset>
-                <Options
-                  name="panel"
-                  label="Song list background"
-                  value={vlook.panel}
-                  options={[
-                    ["glass", "Glass"],
-                    ["solid", "Solid"],
-                    ["clear", "None"],
-                  ]}
-                  onChange={(panel) => editLook({ panel })}
-                />
-                {/* Templates with a row of cards have their own small sound bars and are always centred. */}
-                {!isCardRow(vlook) && (
-                  <Options
-                    name="spectrum"
-                    label="Music spectrum"
-                    value={vlook.spectrum}
-                    options={[
-                      ["bars", "Bars"],
-                      ["wave", "Wave"],
-                      ["dots", "Dots"],
-                    ]}
-                    onChange={(spectrum) => editLook({ spectrum })}
-                  />
+                    </div>
+                  </Group>
                 )}
-                {layout === "landscape" && !isCardRow(vlook) && (
-                  <Options
-                    name="side"
-                    label="Song list position"
-                    value={vlook.side}
-                    options={[
-                      ["left", "Left"],
-                      ["right", "Right"],
-                    ]}
-                    onChange={(side) => editLook({ side })}
-                  />
+                {show(null) && play && layout === "landscape" && (
+                  <Group title="Auto layout">
+                    <div className="autolayout">
+                      <Options
+                        name="auto-direction"
+                        label="Order"
+                        value={autoOf(vlook).direction}
+                        options={[
+                          ["row", "Photo · Panel"],
+                          ["reverse", "Panel · Photo"],
+                        ]}
+                        onChange={(direction) => editLook({ auto: { ...vlook.auto, direction } })}
+                      />
+                      <div className="pair">
+                        <NumberField
+                          id="auto-photo"
+                          label="Photo card width"
+                          icon="W"
+                          unit="px"
+                          min={134}
+                          max={800}
+                          value={Math.round(autoOf(vlook).photo)}
+                          onChange={(photo) => editLook({ auto: { ...vlook.auto, photo } })}
+                        />
+                        <NumberField
+                          id="auto-gap"
+                          label="Gap between the cards"
+                          icon="⇹"
+                          unit="px"
+                          min={0}
+                          max={200}
+                          value={Math.round(autoOf(vlook).gap)}
+                          onChange={(gap) => editLook({ auto: { ...vlook.auto, gap } })}
+                        />
+                      </div>
+                      <div className="pair">
+                        <NumberField
+                          id="auto-pad-x"
+                          label="Padding left and right"
+                          icon="↔"
+                          unit="px"
+                          min={0}
+                          max={200}
+                          value={Math.round(autoOf(vlook).padX)}
+                          onChange={(padX) => editLook({ auto: { ...vlook.auto, padX } })}
+                        />
+                        <NumberField
+                          id="auto-pad-y"
+                          label="Padding top and bottom"
+                          icon="↕"
+                          unit="px"
+                          min={0}
+                          max={133}
+                          value={Math.round(autoOf(vlook).padY)}
+                          onChange={(padY) => editLook({ auto: { ...vlook.auto, padY } })}
+                        />
+                      </div>
+                      <p className="hint small">
+                        The panel fills what the photo card leaves. Frame {Math.round(1280 - autoOf(vlook).padX * 2)} ×{" "}
+                        {Math.round(720 - autoOf(vlook).padY * 2)}, in the 1280 × 720 design.
+                      </p>
+                      {vlook.auto && (
+                        <button type="button" onClick={() => editLook({ auto: undefined })}>
+                          Back to the layout guide
+                        </button>
+                      )}
+                    </div>
+                  </Group>
                 )}
-                {isCardRow(vlook) && (
-                  <Options
-                    name="lights"
-                    label="Background moves with the music"
-                    value={vlook.lights ?? "strong"}
-                    options={[
-                      ["off", "Off"],
-                      ["soft", "Soft"],
-                      ["strong", "Strong"],
-                    ]}
-                    onChange={(lights) => editLook({ lights })}
-                  />
+                {show(null) && (
+                  <Group title="Layout">
+                    {!play && (
+                      <Options
+                        name="panel"
+                        label="Song list background"
+                        value={vlook.panel}
+                        options={[
+                          ["glass", "Glass"],
+                          ["solid", "Solid"],
+                          ["clear", "None"],
+                        ]}
+                        onChange={(panel) => editLook({ panel })}
+                      />
+                    )}
+                    {/* Templates with a row of cards have their own small sound bars and are always centred. */}
+                    {vlook.design === "play" && layout === "portrait" && (
+                      <Options
+                        name="tall"
+                        label="Short style"
+                        value={vlook.tall ?? "album"}
+                        options={[
+                          ["card", "Song card"],
+                          ["album", "Album poster"],
+                        ]}
+                        onChange={(tall) => editLook({ tall })}
+                      />
+                    )}
+                    {/* The album poster always uses Peaks. */}
+                    {!isCardRow(vlook) &&
+                      !(vlook.design === "play" && layout === "portrait" && (vlook.tall ?? "album") === "album") && (
+                        <Options
+                          name="spectrum"
+                          label="Music spectrum"
+                          value={vlook.spectrum}
+                          options={[
+                            ["bars", "Bars"],
+                            ["wave", "Wave"],
+                            ["dots", "Dots"],
+                            ["peaks", "Peaks"],
+                            ["glow", "Glow"],
+                          ]}
+                          onChange={(spectrum) => editLook({ spectrum })}
+                        />
+                      )}
+                    {layout === "landscape" && !isCardRow(vlook) && vlook.design !== "play" && (
+                      <Options
+                        name="side"
+                        label="Song list position"
+                        value={vlook.side}
+                        options={[
+                          ["left", "Left"],
+                          ["right", "Right"],
+                        ]}
+                        onChange={(side) => editLook({ side })}
+                      />
+                    )}
+                  </Group>
                 )}
-                <Options
-                  name="dust"
-                  label="Floating lights"
-                  value={vlook.dust ? "on" : "off"}
-                  options={[
-                    ["on", "On"],
-                    ["off", "Off"],
-                  ]}
-                  onChange={(value) => editLook({ dust: value === "on" })}
-                />
+                {layered && sel === "list" && (
+                  <Group title="Now playing row">
+                    <div className="fillrow">
+                      {band ? <PhotoChip photo={band} /> : <span className="chip empty-chip" aria-hidden="true" />}
+                      <span>
+                        {band ? "Row picture" : "No picture"}
+                        <small>Wide image</small>
+                      </span>
+                      <label className="button">
+                        <input
+                          id="band-photo"
+                          type="file"
+                          accept="image/*"
+                          onChange={(event) => {
+                            const file = event.target.files?.[0];
+                            if (file) void setBandPhoto(file);
+                            event.target.value = "";
+                          }}
+                        />
+                        {band ? "Replace" : "Upload"}
+                      </label>
+                      {band && (
+                        <button
+                          type="button"
+                          className="icon"
+                          aria-label="Remove the row picture"
+                          title="Remove"
+                          onClick={() => void setBandPhoto(null)}
+                        >
+                          <Icon name="remove" />
+                        </button>
+                      )}
+                    </div>
+                    {band && (
+                      <>
+                        <div className="subhead">
+                          <span>Overlay</span>
+                          <button
+                            type="button"
+                            className="link"
+                            disabled={!vlook.bandFill}
+                            onClick={() => editLook({ bandFill: undefined })}
+                          >
+                            Reset
+                          </button>
+                        </div>
+                        <GradientEditor
+                          id="band-fill"
+                          value={vlook.bandFill ?? BAND_FILL}
+                          onChange={(bandFill) => editLook({ bandFill })}
+                        />
+                      </>
+                    )}
+                    <p className="hint small">A wide picture works best: the row is about 10 times wider than tall.</p>
+                  </Group>
+                )}
+                {layered && sel === "panel" && (
+                  <Group title="Panel">
+                    <Options
+                      name="panel"
+                      label="Background"
+                      value={vlook.panel}
+                      options={[
+                        ["glass", "Glass"],
+                        ["solid", "Solid"],
+                        ["clear", "None"],
+                      ]}
+                      onChange={(panel) => editLook({ panel })}
+                    />
+                  </Group>
+                )}
+                {layered && (sel === "title" || sel === "list") && (
+                  <Group title="Text">
+                    <p className="hint small">
+                      {sel === "title" ? "The name of the playlist and the line below it." : "The song names."} Words,
+                      font, size and stroke are in the Text tab.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLayer(sel);
+                        setTab("Text");
+                      }}
+                    >
+                      Edit text and font
+                    </button>
+                  </Group>
+                )}
+                {activeTrack && (
+                  <Group title="Animation">
+                    <div className="anim">
+                      <p className="hint small">
+                        When {trackName(activeTrack).toLowerCase()} is on screen, and how it comes and goes. Drag its
+                        clip on the timeline below, too.
+                      </p>
+                      <div className="pair">
+                        <label className="field" htmlFor="anim-in">
+                          <span>Comes in</span>
+                          <select
+                            id="anim-in"
+                            value={layerClip(activeTrack)?.in ?? "none"}
+                            onChange={(event) => editClip(activeTrack, { in: event.target.value as ClipMotion })}
+                          >
+                            {CLIP_MOTIONS.map(([id, name]) => (
+                              <option key={id} value={id}>
+                                {name}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="field" htmlFor="anim-out">
+                          <span>Goes out</span>
+                          <select
+                            id="anim-out"
+                            value={layerClip(activeTrack)?.out ?? "none"}
+                            onChange={(event) => editClip(activeTrack, { out: event.target.value as ClipMotion })}
+                          >
+                            {CLIP_MOTIONS.map(([id, name]) => (
+                              <option key={id} value={id}>
+                                {name}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      </div>
+                      <div className="pair three">
+                        <NumberField
+                          id="anim-start"
+                          label="Starts at"
+                          unit="s"
+                          min={0}
+                          max={Math.max(0, Math.floor(seconds - 0.5))}
+                          step={0.1}
+                          value={tracks.find((t) => t.id === activeTrack)?.start ?? 0}
+                          onChange={(start) => {
+                            const end = tracks.find((t) => t.id === activeTrack)?.end ?? seconds;
+                            editClip(activeTrack, { start: Math.min(start, end - 0.5) });
+                          }}
+                        />
+                        <NumberField
+                          id="anim-end"
+                          label="Ends at"
+                          unit="s"
+                          min={0.5}
+                          max={Math.ceil(seconds * 10) / 10}
+                          step={0.1}
+                          value={Math.round((tracks.find((t) => t.id === activeTrack)?.end ?? seconds) * 10) / 10}
+                          onChange={(end) => {
+                            const start = tracks.find((t) => t.id === activeTrack)?.start ?? 0;
+                            editClip(activeTrack, { end: Math.max(end, start + 0.5) });
+                          }}
+                        />
+                        <NumberField
+                          id="anim-dur"
+                          label="Animation"
+                          unit="s"
+                          min={0.1}
+                          max={5}
+                          step={0.1}
+                          value={layerClip(activeTrack)?.dur ?? NEW_CLIP.dur}
+                          onChange={(dur) => editClip(activeTrack, { dur })}
+                        />
+                      </div>
+                      <div className="anim-actions">
+                        {!layered && (
+                          <button type="button" onClick={() => setPickedTrack(null)}>
+                            Done
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            player.seek(Math.round((tracks.find((t) => t.id === activeTrack)?.start ?? 0) * FPS));
+                            if (!playing) player.toggle();
+                          }}
+                        >
+                          Play from its start
+                        </button>
+                        {layerClip(activeTrack) && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const { [activeTrack]: _gone, ...rest } = vlook.timeline ?? {};
+                              editLook({ timeline: Object.keys(rest).length ? rest : undefined });
+                            }}
+                          >
+                            Always on
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </Group>
+                )}
+                {layered && sel !== null && (
+                  <Group title="Effects">
+                    <EffectsPanel
+                      key={fxLayer}
+                      id={`fx-${fxLayer}`}
+                      effects={vlook.effects?.[fxLayer] ?? PLAY_EFFECTS[fxLayer]}
+                      types={FX_TYPES[fxLayer]}
+                      blurName={fxLayer === "panel" ? "Background blur" : undefined}
+                      onChange={(list) => editLook({ effects: { ...vlook.effects, [fxLayer]: list } })}
+                    />
+                    <p className="hint small">Sizes are in the 1280 × 720 design, as in Figma.</p>
+                    <button
+                      type="button"
+                      onClick={() => editLook({ effects: { ...vlook.effects, [fxLayer]: PLAY_EFFECTS[fxLayer] } })}
+                    >
+                      Reset this layer to design
+                    </button>
+                  </Group>
+                )}
+                {show(null) && (
+                  <Group title="Motion">
+                    {isCardRow(vlook) && (
+                      <Options
+                        name="lights"
+                        label="Background moves with the music"
+                        value={vlook.lights ?? "strong"}
+                        options={[
+                          ["off", "Off"],
+                          ["soft", "Soft"],
+                          ["strong", "Strong"],
+                        ]}
+                        onChange={(lights) => editLook({ lights })}
+                      />
+                    )}
+                    <Options
+                      name="dust"
+                      label="Floating lights"
+                      value={vlook.dust ? "on" : "off"}
+                      options={[
+                        ["on", "On"],
+                        ["off", "Off"],
+                      ]}
+                      onChange={(value) => editLook({ dust: value === "on" })}
+                    />
+                    {vlook.dust && (
+                      <>
+                        <fieldset className="motion-styles">
+                          <legend>Style</legend>
+                          <div>
+                            {MOTION_STYLES.map(([id, name, icon]) => (
+                              <label key={id}>
+                                <input
+                                  type="radio"
+                                  name="motion-style"
+                                  checked={vmotion.style === id}
+                                  onChange={() => editMotion({ style: id, direction: MOTION_DIRECTION[id] })}
+                                />
+                                <svg viewBox="0 0 24 24" aria-hidden="true">
+                                  {icon}
+                                </svg>
+                                <span>{name}</span>
+                              </label>
+                            ))}
+                          </div>
+                        </fieldset>
+                        <Options
+                          name="motion-colour"
+                          label="Colour"
+                          value={vmotion.colour}
+                          options={[
+                            ["white", "White"],
+                            ["theme", "Theme"],
+                            ["warm", "Warm"],
+                          ]}
+                          onChange={(colour) => editMotion({ colour })}
+                        />
+                        <Options
+                          name="motion-direction"
+                          label="Direction"
+                          value={vmotion.direction}
+                          options={[
+                            ["up", "↑ Up"],
+                            ["down", "↓ Down"],
+                          ]}
+                          onChange={(direction) => editMotion({ direction })}
+                        />
+                        <Slider
+                          id="motion-amount"
+                          label="Amount"
+                          min={0.2}
+                          max={2}
+                          value={vmotion.amount}
+                          text={`${vmotion.amount.toFixed(1)}×`}
+                          onChange={(amount) => editMotion({ amount })}
+                        />
+                        <Slider
+                          id="motion-size"
+                          label="Size"
+                          min={0.5}
+                          max={2}
+                          value={vmotion.size}
+                          text={`${vmotion.size.toFixed(1)}×`}
+                          onChange={(size) => editMotion({ size })}
+                        />
+                        <Slider
+                          id="motion-speed"
+                          label="Speed"
+                          min={0.2}
+                          max={3}
+                          value={vmotion.speed}
+                          text={`${vmotion.speed.toFixed(1)}×`}
+                          onChange={(speed) => editMotion({ speed })}
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            editLook({
+                              motion: { style: vmotion.style, colour: vmotion.colour, direction: vmotion.direction },
+                            })
+                          }
+                        >
+                          Reset amount, size and speed
+                        </button>
+                      </>
+                    )}
+                  </Group>
+                )}
               </>
             )}
           </div>
+          <footer className="rightfoot">
+            <Options
+              name="layout"
+              label="Video shape"
+              value={layout}
+              options={[
+                ["landscape", "YouTube 16:9"],
+                ["portrait", "TikTok 9:16"],
+              ]}
+              onChange={(value) => setSettings((s) => ({ ...s, layout: value }))}
+            />
+            <button
+              type="button"
+              disabled={!photo}
+              onClick={() => {
+                player.pause();
+                setThumbnail(true);
+              }}
+            >
+              Thumbnail
+            </button>
+          </footer>
         </aside>
       </main>
-
-      <footer>
-        Your songs and photos stay in this browser. Nothing is uploaded.
-        {demo && " The demo picture, titles and music are samples."}
-      </footer>
 
       {notice && (
         <div className="notice" role="status">
@@ -868,7 +2980,7 @@ export const App = () => {
       {thumbnail && photo && (
         <ThumbnailDialog
           tall={portrait}
-          photo={photo}
+          photo={shownPhoto}
           photos={photos}
           songs={songs}
           onClose={() => setThumbnail(false)}

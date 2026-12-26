@@ -1,8 +1,12 @@
+import { drawElements } from "./elements";
+import { drawGlow } from "./glow";
+import { type Clip, clipFor } from "./clips";
 import { BANDS, FPS, clock } from "./audio";
-import { type Theme, isCardRow, themeOf } from "./themes";
-import type { Settings, Song } from "../types";
+import { MOTION, type Theme, isCardRow, themeOf } from "./themes";
+import type { Look, Settings, Song } from "../types";
 import { drawPosterEqualiser, drawPosterStatic, posterSpectrum } from "./templates/PosterList";
 import {
+  CARD,
   CARD_SPECTRUM,
   drawCardBackground,
   drawCardEqualiser,
@@ -10,6 +14,24 @@ import {
   drawCardStatic,
 } from "./templates/PlayerCard";
 import { CoverFlow } from "./templates/CoverFlow";
+import {
+  PLAY_SPECTRUM,
+  PLAY_TALL_SPECTRUM,
+  drawAlbumBackground,
+  drawAlbumLive,
+  drawAlbumStatic,
+  drawPeaks,
+  drawPlayBackground,
+  drawPlayEqualiser,
+  layoutPlay,
+  applyMotion,
+  motionAt,
+  motionKey,
+  playPhoto,
+  drawPlayStatic,
+  drawPlayTallBackground,
+  drawPlayTallStatic,
+} from "./templates/PlayCard";
 import { type Ctx, blur, box, canvas, clamp, ellipsis, family, isKhmer, spaced, white } from "../utils/draw";
 
 /**
@@ -33,8 +55,12 @@ export type Scene = {
   songs: Song[];
   photo: Picture;
   photos?: Record<string, Picture>;
+  /** Play Card: a picture behind the playing song in the list. */
+  band?: Picture;
   /** First frame of a short: it opens on its own song, without the move from the song before. */
   opening?: number;
+  /** Pictures of the image elements you put on the video, by element id. */
+  pictures?: Record<string, Picture>;
 };
 
 export const sizeOf = (settings: Settings) =>
@@ -54,7 +80,7 @@ export const songAt = (songs: Song[], frame: number) => {
 export class Renderer {
   private base?: { key: unknown[]; image: HTMLCanvasElement; soft: HTMLCanvasElement };
   private overlay?: { key: unknown[]; image: HTMLCanvasElement };
-  private sprite?: HTMLCanvasElement;
+  private sprites = new Map<string, HTMLCanvasElement>();
   private coverFlow = new CoverFlow();
 
   constructor(
@@ -77,7 +103,24 @@ export class Renderer {
     return out;
   }
 
+  /** One frame of the video: the template, then the elements you drew, on top of everything. */
   draw(whole: Scene, frame: number) {
+    this.drawScene(whole, frame);
+    const { index } = songAt(whole.songs, frame);
+    const settings = this.resolve(whole.settings, whole.songs[index]);
+    if (!settings.look.elements?.length) return;
+    const ctx = this.canvas.getContext("2d", { alpha: false })!;
+    drawElements(
+      ctx,
+      settings.look.elements,
+      settings.layout,
+      whole.pictures,
+      this.scale,
+      family(settings.look.khmerFont),
+    );
+  }
+
+  private drawScene(whole: Scene, frame: number) {
     const { songs } = whole;
     const { index, from } = songAt(songs, frame);
     const settings = this.resolve(whole.settings, songs[index]);
@@ -102,12 +145,39 @@ export class Renderer {
     // The player card template is 16:9 only; a 9:16 video keeps the classic layout.
     const card = settings.look.design === "card" && settings.layout === "landscape";
     const poster = settings.look.design === "poster" && settings.layout === "landscape";
+    // Play Card has its own 9:16 layout: one song card.
+    const play = settings.look.design === "play" && settings.layout === "landscape";
+    const playTall = settings.look.design === "play" && settings.layout === "portrait";
+    // Its other 9:16 style: an album poster.
+    const album = playTall && (settings.look.tall ?? "album") === "album";
     const inSong = songs.length ? Math.min(frame - from, songs[index].frames - 1) : 0;
-    const flow = { scene, shared: whole.settings, index, change, theme, w, h, scale: this.scale, local: inSong, t };
+    // Layers with clips on the timeline come, go and move as their clips say.
+    const total = songs.reduce((sum, s) => sum + s.frames, 0) / FPS;
+    const clip = clipFor(settings.look, t, total);
+    const whole_ = { x: 0, y: 0, w, h };
+    const flow = {
+      scene,
+      shared: whole.settings,
+      index,
+      change,
+      theme,
+      w,
+      h,
+      scale: this.scale,
+      local: inSong,
+      t,
+      clip,
+    };
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     if (cover) {
       ctx.setTransform(this.scale, 0, 0, this.scale, 0, 0);
       this.coverFlow.drawBackground(ctx, flow);
+    } else if (play || playTall) {
+      ctx.setTransform(this.scale, 0, 0, this.scale, 0, 0);
+      const { soft } = this.photoLayer(scene, w, h, index);
+      if (play) drawPlayBackground(ctx, soft);
+      else if (album) drawAlbumBackground(ctx, soft);
+      else drawPlayTallBackground(ctx, soft);
     } else if (card) {
       ctx.setTransform(this.scale, 0, 0, this.scale, 0, 0);
       drawCardBackground(ctx, this.photoLayer(scene, w, h, index).soft, w, h);
@@ -115,9 +185,19 @@ export class Renderer {
       ctx.drawImage(this.photoLayer(scene, w, h, index).image, 0, 0);
     }
     ctx.setTransform(this.scale, 0, 0, this.scale, 0, 0);
-    if (settings.look.dust) this.dust(ctx, w, h, t, 1);
+    if (settings.look.dust) this.dust(ctx, w, h, t, 1, settings.look, theme);
 
-    const key = [settings, songs, scene.photo, scene.photos, index, change];
+    // The overlay is drawn again while a layer with a clip on the timeline moves.
+    const key = [
+      settings,
+      songs,
+      scene.photo,
+      scene.photos,
+      scene.band,
+      index,
+      change,
+      motionKey(settings.look, t, total),
+    ];
     if (!this.overlay || key.some((value, i) => value !== this.overlay!.key[i])) {
       const image =
         this.overlay?.image.width === width && this.overlay.image.height === height
@@ -130,9 +210,18 @@ export class Renderer {
       if (cover) this.coverFlow.drawStatic(paint, flow);
       else if (card) {
         const { soft } = this.photoLayer(scene, w, h, index);
-        drawCardStatic(paint, { scene, index, change, soft, theme, w, h });
-      } else if (poster) drawPosterStatic(paint, { scene, index, change, theme, w, h });
-      else this.panel(paint, scene, place, theme, index, change, w, h);
+        drawCardStatic(paint, { scene, index, change, soft, theme, w, h, clip });
+      } else if (play) {
+        const { soft } = this.photoLayer(scene, w, h, index);
+        drawPlayStatic(paint, { scene, index, change, soft, theme, time: t, total });
+      } else if (album) {
+        const { soft } = this.photoLayer(scene, w, h, index);
+        clip(paint, "panel", whole_, () => drawAlbumStatic(paint, { scene, index, change, soft, theme }));
+      } else if (playTall) {
+        const { soft } = this.photoLayer(scene, w, h, index);
+        clip(paint, "panel", whole_, () => drawPlayTallStatic(paint, { scene, index, change, soft, theme }));
+      } else if (poster) drawPosterStatic(paint, { scene, index, change, theme, w, h, clip });
+      else this.panel(paint, scene, place, theme, index, change, w, h, clip);
       this.overlay = { key, image };
     }
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -140,20 +229,91 @@ export class Renderer {
     ctx.setTransform(this.scale, 0, 0, this.scale, 0, 0);
 
     if (cover) {
-      if (songs.length) this.coverFlow.drawLive(ctx, flow);
+      if (songs.length) clip(ctx, "panel", whole_, () => this.coverFlow.drawLive(ctx, flow));
       return;
     }
     if (card) {
       if (songs.length) {
         const local = Math.min(frame - from, songs[index].frames - 1);
-        drawCardLive(ctx, { song: songs[index], local, theme, font: family(settings.look.khmerFont) });
-        drawCardEqualiser(ctx, songs.length, index, change, t);
-        // The same music spectrum as the classic layout (bars, wave or dots), made smaller.
-        const { x, width, mid, scale } = CARD_SPECTRUM;
+        clip(ctx, "list", whole_, () => drawCardEqualiser(ctx, songs.length, index, change, t));
+        // On the photo card: it moves with the card's clip, and with its own.
+        clip(ctx, "photo", CARD, () => {
+          drawCardLive(ctx, { song: songs[index], local, theme, font: family(settings.look.khmerFont) });
+          // The same music spectrum as the classic layout (bars, wave or dots), made smaller.
+          const { x, width, mid, scale } = CARD_SPECTRUM;
+          clip(ctx, "spectrum", { x, y: mid - 60, w: width, h: 120 }, () => {
+            ctx.translate(x, mid);
+            ctx.scale(scale, scale);
+            const levels = songs[index].levels.subarray(local * BANDS, (local + 1) * BANDS);
+            this.spectrum(ctx, levels, { x: 0, width: width / scale, mid: 0 }, theme, settings);
+          });
+        });
+      }
+      return;
+    }
+    if (play || playTall) {
+      if (songs.length) {
+        const local = Math.min(frame - from, songs[index].frames - 1);
+        const levels = songs[index].levels.subarray(local * BANDS, (local + 1) * BANDS);
+        if (album) {
+          // On the poster: it moves with the poster's clip, and with its own.
+          clip(ctx, "panel", whole_, () =>
+            clip(ctx, "spectrum", whole_, () =>
+              drawAlbumLive(ctx, {
+                levels,
+                local,
+                frames: songs[index].frames,
+                font: family(settings.look.khmerFont),
+                theme,
+              }),
+            ),
+          );
+          return;
+        }
+        if (play)
+          drawPlayEqualiser(
+            ctx,
+            settings.look,
+            songs.length,
+            index,
+            change,
+            levels,
+            local,
+            songs[index].frames,
+            family(settings.look.khmerFont),
+            theme,
+            t,
+            total,
+          );
+        // The layers panel can hide the spectrum, or the photo card it is on.
+        if (play && settings.look.hidden?.some((l) => l === "spectrum" || l === "photo")) return;
+        if (play) layoutPlay(settings.look);
+        const { x, width, mid, scale } = play ? PLAY_SPECTRUM : PLAY_TALL_SPECTRUM;
+        if (!play) {
+          // On the song card: it moves with the card's clip, and with its own.
+          clip(ctx, "panel", whole_, () =>
+            clip(ctx, "spectrum", { x, y: mid - 60, w: width, h: 120 }, () => {
+              ctx.translate(x, mid);
+              ctx.scale(scale, scale);
+              this.spectrum(ctx, levels, { x: 0, width: width / scale, mid: 0 }, theme, settings);
+            }),
+          );
+          return;
+        }
         ctx.save();
+        // On the photo card: it moves with the card's clip, and with its own.
+        if (play) {
+          const photoM = motionAt(settings.look, "photo", t, total);
+          const ownM = motionAt(settings.look, "spectrum", t, total);
+          if (photoM.alpha <= 0 || ownM.alpha <= 0) {
+            ctx.restore();
+            return;
+          }
+          applyMotion(ctx, photoM, playPhoto());
+          applyMotion(ctx, ownM, { x, y: mid - 60, w: width, h: 120 });
+        }
         ctx.translate(x, mid);
         ctx.scale(scale, scale);
-        const levels = songs[index].levels.subarray(local * BANDS, (local + 1) * BANDS);
         this.spectrum(ctx, levels, { x: 0, width: width / scale, mid: 0 }, theme, settings);
         ctx.restore();
       }
@@ -162,35 +322,41 @@ export class Renderer {
     if (poster) {
       if (songs.length) {
         const local = Math.min(frame - from, songs[index].frames - 1);
-        drawPosterEqualiser(ctx, { w, side: settings.look.side, count: songs.length, index, change, t, theme });
+        clip(ctx, "list", whole_, () =>
+          drawPosterEqualiser(ctx, { w, side: settings.look.side, count: songs.length, index, change, t, theme }),
+        );
         const { x, width, mid, scale } = posterSpectrum(settings.look.side);
-        ctx.save();
-        ctx.translate(x, mid);
-        ctx.scale(scale, scale);
-        const levels = songs[index].levels.subarray(local * BANDS, (local + 1) * BANDS);
-        this.spectrum(ctx, levels, { x: 0, width: width / scale, mid: 0 }, theme, settings);
-        ctx.restore();
+        clip(ctx, "spectrum", { x, y: mid - 60, w: width, h: 120 }, () => {
+          ctx.translate(x, mid);
+          ctx.scale(scale, scale);
+          const levels = songs[index].levels.subarray(local * BANDS, (local + 1) * BANDS);
+          this.spectrum(ctx, levels, { x: 0, width: width / scale, mid: 0 }, theme, settings);
+        });
       }
       return;
     }
 
     if (settings.look.dust && settings.look.panel === "glass") {
       // Lights drifting behind the glass
-      ctx.save();
-      box(ctx, place.x, place.panelY, PANEL_W, place.panelH, 30);
-      ctx.clip();
-      this.dust(ctx, w, h, t, 0.4, true);
-      ctx.restore();
+      clip(ctx, "list", { x: place.x, y: place.panelY, w: PANEL_W, h: place.panelH }, () => {
+        box(ctx, place.x, place.panelY, PANEL_W, place.panelH, 30);
+        ctx.clip();
+        this.dust(ctx, w, h, t, 0.4, settings.look, theme, true);
+      });
     }
     if (songs.length) {
-      this.equaliser(ctx, place, index, change, t);
+      clip(ctx, "list", { x: place.x, y: place.panelY, w: PANEL_W, h: place.panelH }, () =>
+        this.equaliser(ctx, place, index, change, t),
+      );
       const local = Math.min(frame - from, songs[index].frames - 1);
-      this.spectrum(
-        ctx,
-        songs[index].levels.subarray(local * BANDS, (local + 1) * BANDS),
-        { x: place.x, width: PANEL_W, mid: place.barsY },
-        theme,
-        settings,
+      clip(ctx, "spectrum", { x: place.x, y: place.barsY - 60, w: PANEL_W, h: 120 }, () =>
+        this.spectrum(
+          ctx,
+          songs[index].levels.subarray(local * BANDS, (local + 1) * BANDS),
+          { x: place.x, width: PANEL_W, mid: place.barsY },
+          theme,
+          settings,
+        ),
       );
     }
   }
@@ -284,6 +450,7 @@ export class Renderer {
     change: number,
     w: number,
     h: number,
+    clip: Clip,
   ) {
     const { settings, songs } = scene;
     const { words, look } = settings;
@@ -293,154 +460,160 @@ export class Renderer {
     ctx.textAlign = "left";
 
     // Heading
-    ctx.save();
-    ctx.shadowColor = "rgba(0,0,0,0.45)";
-    ctx.shadowBlur = 18 * this.scale;
-    ctx.shadowOffsetY = 2 * this.scale;
-    let y = place.y;
-    if (words.eyebrow) {
-      ctx.fillStyle = white(0.8);
-      ctx.font = `500 ${isKhmer(words.eyebrow) ? 19 : 14}px ${font}`;
-      spaced(ctx, words.eyebrow, x + 8, y + place.eyebrowH / 2, 3.9);
-      y += place.eyebrowH;
-    }
-    if (words.title) {
-      ctx.fillStyle = "#fff";
-      ctx.font = `700 72px ${font}`;
-      const size = Math.min(72, (72 * (PANEL_W - 24)) / ctx.measureText(words.title).width);
-      ctx.font = `700 ${size}px ${font}`;
-      ctx.fillText(words.title, x + 8, y + place.titleH / 2 + 2);
-      y += place.titleH;
-    }
-    if (words.subtitle) {
-      ctx.fillStyle = white(0.8);
-      ctx.font = `500 23px ${font}`;
-      ctx.fillText(ellipsis(ctx, words.subtitle, PANEL_W - 16), x + 8, y + 16);
-    }
-    ctx.restore();
+    clip(ctx, "title", { x, y: place.y, w: PANEL_W, h: panelY - place.y }, () => {
+      ctx.save();
+      ctx.shadowColor = "rgba(0,0,0,0.45)";
+      ctx.shadowBlur = 18 * this.scale;
+      ctx.shadowOffsetY = 2 * this.scale;
+      let y = place.y;
+      if (words.eyebrow) {
+        ctx.fillStyle = white(0.8);
+        ctx.font = `500 ${isKhmer(words.eyebrow) ? 19 : 14}px ${font}`;
+        spaced(ctx, words.eyebrow, x + 8, y + place.eyebrowH / 2, 3.9);
+        y += place.eyebrowH;
+      }
+      if (words.title) {
+        ctx.fillStyle = "#fff";
+        ctx.font = `700 72px ${font}`;
+        const size = Math.min(72, (72 * (PANEL_W - 24)) / ctx.measureText(words.title).width);
+        ctx.font = `700 ${size}px ${font}`;
+        ctx.fillText(words.title, x + 8, y + place.titleH / 2 + 2);
+        y += place.titleH;
+      }
+      if (words.subtitle) {
+        ctx.fillStyle = white(0.8);
+        ctx.font = `500 23px ${font}`;
+        ctx.fillText(ellipsis(ctx, words.subtitle, PANEL_W - 16), x + 8, y + 16);
+      }
+      ctx.restore();
+    });
 
     // Panel
-    if (look.panel !== "clear") {
-      ctx.save();
-      ctx.shadowColor = "rgba(0,0,0,0.38)";
-      ctx.shadowBlur = 70 * this.scale;
-      ctx.shadowOffsetY = 26 * this.scale;
-      ctx.fillStyle = "#0a1219";
-      box(ctx, x, panelY, PANEL_W, panelH, 30);
-      ctx.fill();
-      ctx.restore();
-      ctx.save();
-      box(ctx, x, panelY, PANEL_W, panelH, 30);
-      ctx.clip();
-      if (look.panel === "glass") {
-        ctx.imageSmoothingQuality = "high";
-        ctx.drawImage(this.photoLayer(scene, w, h, index).soft, 0, 0, w, h);
-        const sheen = ctx.createLinearGradient(x, panelY, x + PANEL_W, panelY + panelH);
-        sheen.addColorStop(0, white(0.13));
-        sheen.addColorStop(0.45, white(0.06));
-        sheen.addColorStop(1, "rgba(8,20,34,0.22)");
-        ctx.fillStyle = sheen;
-      } else {
-        ctx.fillStyle = "rgba(255,255,255,0.05)";
+    clip(ctx, "list", { x, y: panelY, w: PANEL_W, h: panelH }, () => {
+      if (look.panel !== "clear") {
+        ctx.save();
+        ctx.shadowColor = "rgba(0,0,0,0.38)";
+        ctx.shadowBlur = 70 * this.scale;
+        ctx.shadowOffsetY = 26 * this.scale;
+        ctx.fillStyle = "#0a1219";
+        box(ctx, x, panelY, PANEL_W, panelH, 30);
+        ctx.fill();
+        ctx.restore();
+        ctx.save();
+        box(ctx, x, panelY, PANEL_W, panelH, 30);
+        ctx.clip();
+        if (look.panel === "glass") {
+          ctx.imageSmoothingQuality = "high";
+          ctx.drawImage(this.photoLayer(scene, w, h, index).soft, 0, 0, w, h);
+          const sheen = ctx.createLinearGradient(x, panelY, x + PANEL_W, panelY + panelH);
+          sheen.addColorStop(0, white(0.13));
+          sheen.addColorStop(0.45, white(0.06));
+          sheen.addColorStop(1, "rgba(8,20,34,0.22)");
+          ctx.fillStyle = sheen;
+        } else {
+          ctx.fillStyle = "rgba(255,255,255,0.05)";
+        }
+        ctx.fillRect(x, panelY, PANEL_W, panelH);
+        ctx.restore();
+        ctx.strokeStyle = white(look.panel === "glass" ? 0.24 : 0.14);
+        ctx.lineWidth = 1.5;
+        box(ctx, x + 0.75, panelY + 0.75, PANEL_W - 1.5, panelH - 1.5, 29.5);
+        ctx.stroke();
       }
-      ctx.fillRect(x, panelY, PANEL_W, panelH);
-      ctx.restore();
-      ctx.strokeStyle = white(look.panel === "glass" ? 0.24 : 0.14);
-      ctx.lineWidth = 1.5;
-      box(ctx, x + 0.75, panelY + 0.75, PANEL_W - 1.5, panelH - 1.5, 29.5);
-      ctx.stroke();
-    }
 
-    // List header
-    const left = x + INSET;
-    const right = x + PANEL_W - INSET;
-    ctx.fillStyle = white(0.82);
-    ctx.font = `700 ${isKhmer(words.listLabel) ? 18 : 13}px ${font}`;
-    spaced(ctx, words.listLabel, left + 14, panelY + 34, 3.6);
-    ctx.font = `500 14.5px ${font}`;
-    ctx.textAlign = "right";
-    ctx.fillText(
-      `${songs.length} ${songs.length === 1 ? "Track" : "Tracks"} • ${clock(totalFrames(songs) / FPS)}`,
-      right - 14,
-      panelY + 34,
-    );
-    ctx.textAlign = "left";
-    ctx.fillStyle = white(0.12);
-    ctx.fillRect(left, panelY + 55, right - left, 1.5);
+      // List header
+      const left = x + INSET;
+      const right = x + PANEL_W - INSET;
+      ctx.fillStyle = white(0.82);
+      ctx.font = `700 ${isKhmer(words.listLabel) ? 18 : 13}px ${font}`;
+      spaced(ctx, words.listLabel, left + 14, panelY + 34, 3.6);
+      ctx.font = `500 14.5px ${font}`;
+      ctx.textAlign = "right";
+      ctx.fillText(
+        `${songs.length} ${songs.length === 1 ? "Track" : "Tracks"} • ${clock(totalFrames(songs) / FPS)}`,
+        right - 14,
+        panelY + 34,
+      );
+      ctx.textAlign = "left";
+      ctx.fillStyle = white(0.12);
+      ctx.fillRect(left, panelY + 55, right - left, 1.5);
 
-    // Rows
-    const { rowsY, rowH, visible } = place;
-    const boxH = rowH * 0.88;
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(left - 2, rowsY - 1, right - left + 4, rowH * visible + 1);
-    ctx.clip();
-    const offset = this.scroll(place, index, change);
-    songs.forEach((song, i) => {
-      const top = rowsY + i * rowH - offset;
-      if (top > rowsY + rowH * visible || top + rowH < rowsY) return;
-      const on = i === index ? change : i === index - 1 ? 1 - change : 0;
-      const mid = top + boxH / 2;
-      ctx.fillStyle = white(0.035);
-      box(ctx, left, top, right - left, boxH, 17);
-      ctx.fill();
-      if (on > 0) {
-        ctx.globalAlpha = on;
-        const fill = ctx.createLinearGradient(left, 0, right, 0);
-        fill.addColorStop(0, theme.from);
-        fill.addColorStop(1, theme.to);
-        ctx.fillStyle = fill;
+      // Rows
+      const { rowsY, rowH, visible } = place;
+      const boxH = rowH * 0.88;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(left - 2, rowsY - 1, right - left + 4, rowH * visible + 1);
+      ctx.clip();
+      const offset = this.scroll(place, index, change);
+      songs.forEach((song, i) => {
+        const top = rowsY + i * rowH - offset;
+        if (top > rowsY + rowH * visible || top + rowH < rowsY) return;
+        const on = i === index ? change : i === index - 1 ? 1 - change : 0;
+        const mid = top + boxH / 2;
+        ctx.fillStyle = white(0.035);
         box(ctx, left, top, right - left, boxH, 17);
         ctx.fill();
-        ctx.strokeStyle = white(0.42);
-        ctx.lineWidth = 1.5;
-        box(ctx, left + 0.75, top + 0.75, right - left - 1.5, boxH - 1.5, 16.5);
-        ctx.stroke();
-        ctx.globalAlpha = 1;
-      }
-      ctx.fillStyle = white(0.62 * (1 - on));
-      ctx.font = `500 16.5px ${font}`;
-      spaced(ctx, String(i + 1).padStart(2, "0"), left + 28, mid + 1, 1);
+        if (on > 0) {
+          ctx.globalAlpha = on;
+          const fill = ctx.createLinearGradient(left, 0, right, 0);
+          fill.addColorStop(0, theme.from);
+          fill.addColorStop(1, theme.to);
+          ctx.fillStyle = fill;
+          box(ctx, left, top, right - left, boxH, 17);
+          ctx.fill();
+          ctx.strokeStyle = white(0.42);
+          ctx.lineWidth = 1.5;
+          box(ctx, left + 0.75, top + 0.75, right - left - 1.5, boxH - 1.5, 16.5);
+          ctx.stroke();
+          ctx.globalAlpha = 1;
+        }
+        ctx.fillStyle = white(0.62 * (1 - on));
+        ctx.font = `500 16.5px ${font}`;
+        spaced(ctx, String(i + 1).padStart(2, "0"), left + 28, mid + 1, 1);
 
-      ctx.fillStyle = white(0.72 + 0.28 * on);
-      ctx.font = `${on > 0.5 ? 700 : 500} 16.5px ${font}`;
-      ctx.textAlign = "right";
-      const time = clock(song.frames / FPS);
-      ctx.fillText(time, right - 23, mid + 1);
-      let end = right - 23 - ctx.measureText(time).width - 18;
-      ctx.textAlign = "left";
+        ctx.fillStyle = white(0.72 + 0.28 * on);
+        ctx.font = `${on > 0.5 ? 700 : 500} 16.5px ${font}`;
+        ctx.textAlign = "right";
+        const time = clock(song.frames / FPS);
+        ctx.fillText(time, right - 23, mid + 1);
+        let end = right - 23 - ctx.measureText(time).width - 18;
+        ctx.textAlign = "left";
 
-      if (on > 0 && words.nowPlaying) {
-        ctx.globalAlpha = on;
-        const khmer = isKhmer(words.nowPlaying);
-        ctx.font = `${khmer ? 700 : 900} ${khmer ? 14 : 11}px ${font}`;
-        const gap = khmer ? 0 : 1.7;
-        const text = khmer
-          ? ctx.measureText(words.nowPlaying).width
-          : [...words.nowPlaying].reduce((sum, ch) => sum + ctx.measureText(ch).width + gap, -gap);
-        ctx.fillStyle = white(0.24);
-        box(ctx, end - text - 28, mid - 13, text + 28, 26, 13);
-        ctx.fill();
-        ctx.strokeStyle = white(0.3);
-        ctx.lineWidth = 1;
-        ctx.stroke();
+        if (on > 0 && words.nowPlaying) {
+          ctx.globalAlpha = on;
+          const khmer = isKhmer(words.nowPlaying);
+          ctx.font = `${khmer ? 700 : 900} ${khmer ? 14 : 11}px ${font}`;
+          const gap = khmer ? 0 : 1.7;
+          const text = khmer
+            ? ctx.measureText(words.nowPlaying).width
+            : [...words.nowPlaying].reduce((sum, ch) => sum + ctx.measureText(ch).width + gap, -gap);
+          ctx.fillStyle = white(0.24);
+          box(ctx, end - text - 28, mid - 13, text + 28, 26, 13);
+          ctx.fill();
+          ctx.strokeStyle = white(0.3);
+          ctx.lineWidth = 1;
+          ctx.stroke();
+          ctx.fillStyle = "#fff";
+          spaced(ctx, words.nowPlaying, end - text - 14, mid + 1, gap);
+          ctx.globalAlpha = 1;
+          end -= text + 44;
+        }
         ctx.fillStyle = "#fff";
-        spaced(ctx, words.nowPlaying, end - text - 14, mid + 1, gap);
-        ctx.globalAlpha = 1;
-        end -= text + 44;
-      }
-      ctx.fillStyle = "#fff";
-      ctx.font = `${on > 0.5 ? 700 : 500} ${Math.min(31, rowH * 0.39)}px ${font}`;
-      ctx.fillText(ellipsis(ctx, song.title, end - left - 78), left + 78, mid + 1);
+        ctx.font = `${on > 0.5 ? 700 : 500} ${Math.min(31, rowH * 0.39)}px ${font}`;
+        ctx.fillText(ellipsis(ctx, song.title, end - left - 78), left + 78, mid + 1);
+      });
+      ctx.restore();
     });
-    ctx.restore();
 
     // Labels above the spectrum
-    ctx.fillStyle = white(0.68);
-    ctx.font = `700 ${isKhmer(words.spectrumLabel) ? 19 : 13}px ${font}`;
-    spaced(ctx, words.spectrumLabel, x + 6, place.labelY, 2.7);
-    ctx.font = `700 ${isKhmer(words.qualityLabel) ? 19 : 13}px ${font}`;
-    spaced(ctx, words.qualityLabel, x + PANEL_W - 6, place.labelY, 2.7, true);
+    clip(ctx, "spectrum", { x, y: place.labelY - 20, w: PANEL_W, h: 170 }, () => {
+      ctx.fillStyle = white(0.68);
+      ctx.font = `700 ${isKhmer(words.spectrumLabel) ? 19 : 13}px ${font}`;
+      spaced(ctx, words.spectrumLabel, x + 6, place.labelY, 2.7);
+      ctx.font = `700 ${isKhmer(words.qualityLabel) ? 19 : 13}px ${font}`;
+      spaced(ctx, words.qualityLabel, x + PANEL_W - 6, place.labelY, 2.7, true);
+    });
   }
 
   /** Small moving bars that replace the number of the current song. */
@@ -461,6 +634,14 @@ export class Renderer {
     theme: Theme,
     settings: Settings,
   ) {
+    if (settings.look.spectrum === "glow") {
+      drawGlow(ctx, levels, area, theme);
+      return;
+    }
+    if (settings.look.spectrum === "peaks") {
+      drawPeaks(ctx, levels, { x: area.x + 8, width: area.width - 16, base: area.mid + 80, tall: 200 }, theme, 60);
+      return;
+    }
     const bars = BANDS * 2;
     const x0 = area.x + 7;
     const step = (area.width - 14 - 7) / (bars - 1);
@@ -527,28 +708,135 @@ export class Renderer {
     ctx.globalAlpha = 1;
   }
 
-  /** Fine dust and large soft lights, drifting upwards. */
-  private dust(ctx: Ctx, w: number, h: number, t: number, strength: number, lightsOnly = false) {
-    if (!this.sprite) {
-      this.sprite = canvas(96, 96);
-      const s = this.sprite.getContext("2d")!;
-      const g = s.createRadialGradient(48, 48, 0, 48, 48, 48);
-      g.addColorStop(0, "rgba(205,222,238,1)");
-      g.addColorStop(0.55, "rgba(205,222,238,0.62)");
-      g.addColorStop(1, "rgba(205,222,238,0)");
-      s.fillStyle = g;
-      s.fillRect(0, 0, 96, 96);
-    }
-    for (let i = 0; i < (lightsOnly ? 16 : 62); i++) {
-      const light = i < 16;
-      const r = light ? 16 + rnd(i, 1) * 16 : 2 + rnd(i, 1) * 2.2;
-      const speed = light ? 26 + rnd(i, 2) * 22 : 45 + rnd(i, 2) * 45;
-      const span = h + 120;
-      const y = h + 60 - ((rnd(i, 3) * span + t * speed) % span);
-      const x = rnd(i, 4) * w + Math.sin(t * 0.5 + i) * (light ? 16 : 8);
-      const twinkle = 0.75 + 0.25 * Math.sin(t * (0.8 + rnd(i, 5)) + i * 2);
-      ctx.globalAlpha = (light ? 0.09 + rnd(i, 6) * 0.12 : 0.25 + rnd(i, 6) * 0.35) * twinkle * strength;
-      ctx.drawImage(this.sprite, x - r, y - r, r * 2, r * 2);
+  /** A soft round light in one colour, drawn once and reused. */
+  private spriteOf(colour: string) {
+    let sprite = this.sprites.get(colour);
+    if (sprite) return sprite;
+    sprite = canvas(96, 96);
+    const s = sprite.getContext("2d")!;
+    const n = parseInt(colour.slice(1, 7), 16);
+    const rgb = `${(n >> 16) & 255},${(n >> 8) & 255},${n & 255}`;
+    const g = s.createRadialGradient(48, 48, 0, 48, 48, 48);
+    g.addColorStop(0, `rgba(${rgb},1)`);
+    g.addColorStop(0.55, `rgba(${rgb},0.62)`);
+    g.addColorStop(1, `rgba(${rgb},0)`);
+    s.fillStyle = g;
+    s.fillRect(0, 0, 96, 96);
+    this.sprites.set(colour, sprite);
+    return sprite;
+  }
+
+  /**
+   * Floating lights, in the style, amount, size, speed, colour and direction of the look.
+   * `lightsOnly`: the few behind the glass panel of the classic layout.
+   */
+  private dust(
+    ctx: Ctx,
+    w: number,
+    h: number,
+    t: number,
+    strength: number,
+    look: Look,
+    theme: Theme,
+    lightsOnly = false,
+  ) {
+    const m = { ...MOTION, ...look.motion };
+    const tint = m.colour === "theme" ? theme.glow : m.colour === "warm" ? "#ffd08a" : "#cddeee";
+    const sprite = this.spriteOf(tint);
+    const many = (base: number) => Math.max(1, Math.round(base * m.amount * (lightsOnly ? 0.3 : 1)));
+    const up = m.direction === "up";
+    /** Where particle `i` is on its way across the frame, moving `speed` px a second. */
+    const along = (i: number, speed: number, room = 120) => {
+      const span = h + room * 2;
+      const gone = (rnd(i, 3) * span + t * speed * m.speed) % span;
+      return up ? h + room - gone : gone - room;
+    };
+    const light = (x: number, y: number, r: number, alpha: number) => {
+      ctx.globalAlpha = clamp(alpha * strength);
+      ctx.drawImage(sprite, x - r, y - r, r * 2, r * 2);
+    };
+
+    switch (m.style) {
+      case "dust":
+        for (let i = 0; i < many(16) + (lightsOnly ? 0 : many(46)); i++) {
+          const big = i < many(16);
+          const r = (big ? 16 + rnd(i, 1) * 16 : 2 + rnd(i, 1) * 2.2) * m.size;
+          const y = along(i, big ? 26 + rnd(i, 2) * 22 : 45 + rnd(i, 2) * 45, 60);
+          const x = rnd(i, 4) * w + Math.sin(t * 0.5 + i) * (big ? 16 : 8);
+          const twinkle = 0.75 + 0.25 * Math.sin(t * (0.8 + rnd(i, 5)) + i * 2);
+          light(x, y, r, (big ? 0.09 + rnd(i, 6) * 0.12 : 0.25 + rnd(i, 6) * 0.35) * twinkle);
+        }
+        break;
+      case "bokeh":
+        // Big soft circles, slow, some in focus and some not.
+        for (let i = 0; i < many(20); i++) {
+          const r = (34 + rnd(i, 1) * 70) * m.size;
+          const y = along(i, 8 + rnd(i, 2) * 14, r);
+          const x = rnd(i, 4) * w + Math.sin(t * 0.25 + i) * 30;
+          const breathe = 0.7 + 0.3 * Math.sin(t * (0.4 + rnd(i, 5) * 0.6) * m.speed + i);
+          light(x, y, r, (0.07 + rnd(i, 6) * 0.13) * breathe);
+          if (rnd(i, 7) > 0.6) light(x, y, r * 0.55, 0.06 * breathe);
+        }
+        break;
+      case "snow":
+        for (let i = 0; i < many(90); i++) {
+          const r = (1.6 + rnd(i, 1) ** 2 * 4.5) * m.size;
+          const y = along(i, 35 + rnd(i, 2) * 55 + r * 6, 20);
+          const x = rnd(i, 4) * w + Math.sin(t * (0.6 + rnd(i, 5)) + i) * 24 + Math.sin(t * 0.21 + i * 2) * 12;
+          light(x, y, r * 1.6, 0.45 + rnd(i, 6) * 0.45);
+        }
+        break;
+      case "stars":
+        // Still points that twinkle, a few with a cross of light when brightest.
+        ctx.strokeStyle = tint;
+        ctx.lineCap = "round";
+        for (let i = 0; i < many(70); i++) {
+          const r = (1.2 + rnd(i, 1) ** 3 * 3) * m.size;
+          const x = rnd(i, 4) * w;
+          const y = along(i, 3, 10);
+          const shine = ((Math.sin(t * (0.6 + rnd(i, 5) * 1.6) * m.speed + i * 3) + 1) / 2) ** 2;
+          light(x, y, r * 2.4, 0.25 + shine * 0.75);
+          if (rnd(i, 7) > 0.78 && shine > 0.5) {
+            const long = r * 7 * shine;
+            ctx.globalAlpha = clamp((shine - 0.5) * 1.4 * strength);
+            ctx.lineWidth = Math.max(1, r * 0.35);
+            ctx.beginPath();
+            ctx.moveTo(x - long, y);
+            ctx.lineTo(x + long, y);
+            ctx.moveTo(x, y - long);
+            ctx.lineTo(x, y + long);
+            ctx.stroke();
+          }
+        }
+        break;
+      case "fireflies":
+        // Glowing points wandering slowly, each pulsing on its own.
+        for (let i = 0; i < many(26); i++) {
+          const r = (4 + rnd(i, 1) * 4) * m.size;
+          const wander = t * 0.35 * m.speed * (0.6 + rnd(i, 2));
+          const x = rnd(i, 4) * w + Math.sin(wander + i) * 70 + Math.sin(wander * 2.3 + i * 5) * 20;
+          const y = along(i, 10 + rnd(i, 6) * 8, 80) + Math.cos(wander * 1.3 + i) * 50;
+          const pulse = 0.25 + 0.75 * ((Math.sin(t * (1.4 + rnd(i, 5)) * m.speed + i * 1.7) + 1) / 2) ** 2;
+          light(x, y, r * 4, 0.3 * pulse);
+          light(x, y, r, 0.95 * pulse);
+        }
+        break;
+      case "rain":
+        // Thin slanted streaks.
+        ctx.strokeStyle = tint;
+        ctx.lineCap = "round";
+        for (let i = 0; i < many(80); i++) {
+          const long = (40 + rnd(i, 1) * 70) * m.size;
+          const y = along(i, 900 + rnd(i, 2) * 600, long);
+          const x = rnd(i, 4) * (w + 200) - 100 + (y / h) * 120;
+          ctx.globalAlpha = clamp((0.12 + rnd(i, 6) * 0.25) * strength);
+          ctx.lineWidth = (1 + rnd(i, 5)) * m.size;
+          ctx.beginPath();
+          ctx.moveTo(x, y);
+          ctx.lineTo(x - long * 0.22, y + (up ? long : -long));
+          ctx.stroke();
+        }
+        break;
     }
     ctx.globalAlpha = 1;
   }

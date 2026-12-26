@@ -2,6 +2,7 @@ import { FPS, clock } from "../audio";
 import type { Scene } from "../renderer";
 import type { Theme } from "../themes";
 import type { Song } from "../../types";
+import { type Clip, NO_CLIP } from "../clips";
 import { type Ctx, box, clamp, ellipsis, family, isKhmer, spaced, white } from "../../utils/draw";
 
 /**
@@ -11,9 +12,9 @@ import { type Ctx, box, clamp, ellipsis, family, isKhmer, spaced, white } from "
  * the moving parts (progress, times, waveform) are drawn on top of every frame.
  */
 
-const CARD = { x: 100, y: 54, w: 608, h: 972, r: 60 };
+export const CARD = { x: 100, y: 54, w: 608, h: 972, r: 60 };
 const ART = { x: 138, y: 90, w: 532, h: 546, r: 28 };
-const PANEL = { x: 740, y: 54, w: 1076, h: 972, r: 60 };
+export const PANEL = { x: 740, y: 54, w: 1076, h: 972, r: 60 };
 const BAR = { x: 142, w: 524, y: 762 };
 /** Where the music spectrum goes; `scale` shrinks the usual spectrum to fit the card. */
 export const CARD_SPECTRUM = { x: 182, width: 452, mid: 950, scale: 0.45 };
@@ -73,10 +74,12 @@ export type CardStatic = {
   theme: Theme;
   w: number;
   h: number;
+  /** Each layer as its clip on the timeline says. */
+  clip?: Clip;
 };
 
 /** Everything that only changes when the song changes. */
-export const drawCardStatic = (ctx: Ctx, { scene, index, change, soft, theme, w, h }: CardStatic) => {
+export const drawCardStatic = (ctx: Ctx, { scene, index, change, soft, theme, w, h, clip = NO_CLIP }: CardStatic) => {
   const { settings, songs } = scene;
   const { words, look } = settings;
   const font = family(look.khmerFont);
@@ -85,143 +88,147 @@ export const drawCardStatic = (ctx: Ctx, { scene, index, change, soft, theme, w,
   ctx.textAlign = "left";
 
   // Left card with the photo
-  glass(ctx, CARD, soft, w, h, 0.55);
-  const photo = photoFor(scene, index);
-  const frame = song?.frame ?? settings.photo;
-  const zoom = Math.max(ART.w / photo.width, ART.h / photo.height) * frame.zoom;
-  const pw = photo.width * zoom;
-  const ph = photo.height * zoom;
-  ctx.save();
-  box(ctx, ART.x, ART.y, ART.w, ART.h, ART.r);
-  ctx.clip();
-  ctx.imageSmoothingQuality = "high";
-  ctx.fillStyle = "#000";
-  ctx.fillRect(ART.x, ART.y, ART.w, ART.h);
-  ctx.drawImage(photo, ART.x + (ART.w - pw) * frame.x, ART.y + (ART.h - ph) * frame.y, pw, ph);
-  ctx.restore();
+  clip(ctx, "photo", CARD, () => {
+    glass(ctx, CARD, soft, w, h, 0.55);
+    const photo = photoFor(scene, index);
+    const frame = song?.frame ?? settings.photo;
+    const zoom = Math.max(ART.w / photo.width, ART.h / photo.height) * frame.zoom;
+    const pw = photo.width * zoom;
+    const ph = photo.height * zoom;
+    ctx.save();
+    box(ctx, ART.x, ART.y, ART.w, ART.h, ART.r);
+    ctx.clip();
+    ctx.imageSmoothingQuality = "high";
+    ctx.fillStyle = "#000";
+    ctx.fillRect(ART.x, ART.y, ART.w, ART.h);
+    ctx.drawImage(photo, ART.x + (ART.w - pw) * frame.x, ART.y + (ART.h - ph) * frame.y, pw, ph);
+    ctx.restore();
 
-  if (song) {
-    ctx.fillStyle = "#fff";
-    ctx.font = `500 34px ${font}`;
-    ctx.fillText(ellipsis(ctx, song.title, 420), 142, 690);
-    heart(ctx, 636, 690, 15);
-  }
-  controls(ctx);
+    if (song) {
+      ctx.fillStyle = "#fff";
+      ctx.font = `500 34px ${font}`;
+      ctx.fillText(ellipsis(ctx, song.title, 420), 142, 690);
+      heart(ctx, 636, 690, 15);
+    }
+    controls(ctx);
+  });
 
   // Right panel
-  // "Song list background": glass, solid or none, as in the classic layout.
-  if (look.panel === "glass") {
-    glass(ctx, PANEL, soft, w, h, 0.4);
-  } else if (look.panel === "solid") {
+  clip(ctx, "list", PANEL, () => {
+    // "Song list background": glass, solid or none, as in the classic layout.
+    if (look.panel === "glass") {
+      glass(ctx, PANEL, soft, w, h, 0.4);
+    } else if (look.panel === "solid") {
+      ctx.save();
+      ctx.shadowColor = "rgba(0,0,0,0.38)";
+      ctx.shadowBlur = 60;
+      ctx.shadowOffsetY = 20;
+      ctx.fillStyle = "#0a1219";
+      box(ctx, PANEL.x, PANEL.y, PANEL.w, PANEL.h, PANEL.r);
+      ctx.fill();
+      ctx.restore();
+      ctx.fillStyle = white(0.05);
+      ctx.fill();
+      ctx.strokeStyle = white(0.14);
+      ctx.lineWidth = 1.5;
+      box(ctx, PANEL.x + 0.75, PANEL.y + 0.75, PANEL.w - 1.5, PANEL.h - 1.5, PANEL.r - 0.75);
+      ctx.stroke();
+    }
+    const left = PANEL.x + 52;
+    const wide = PANEL.w - 104;
     ctx.save();
-    ctx.shadowColor = "rgba(0,0,0,0.38)";
-    ctx.shadowBlur = 60;
-    ctx.shadowOffsetY = 20;
-    ctx.fillStyle = "#0a1219";
-    box(ctx, PANEL.x, PANEL.y, PANEL.w, PANEL.h, PANEL.r);
-    ctx.fill();
+    ctx.shadowColor = "rgba(0,0,0,0.45)";
+    ctx.shadowBlur = 18;
+    ctx.fillStyle = "#fff";
+    if (words.eyebrow) {
+      ctx.font = isKhmer(words.eyebrow)
+        ? `500 34px ${font}`
+        : `italic 400 44px "Segoe Script", "Brush Script MT", "Snell Roundhand", cursive`;
+      ctx.fillText(ellipsis(ctx, words.eyebrow, wide), left + 4, 118);
+    }
+    if (words.title) {
+      ctx.font = `700 88px ${font}`;
+      const size = Math.min(88, (88 * wide) / ctx.measureText(words.title).width);
+      ctx.font = `700 ${size}px ${font}`;
+      ctx.fillText(words.title, left, 198);
+    }
+    if (words.subtitle) {
+      ctx.fillStyle = white(0.78);
+      ctx.font = `500 28px ${font}`;
+      ctx.fillText(ellipsis(ctx, words.subtitle, wide), left + 4, 262);
+    }
     ctx.restore();
-    ctx.fillStyle = white(0.05);
-    ctx.fill();
-    ctx.strokeStyle = white(0.14);
-    ctx.lineWidth = 1.5;
-    box(ctx, PANEL.x + 0.75, PANEL.y + 0.75, PANEL.w - 1.5, PANEL.h - 1.5, PANEL.r - 0.75);
-    ctx.stroke();
-  }
-  const left = PANEL.x + 52;
-  const wide = PANEL.w - 104;
-  ctx.save();
-  ctx.shadowColor = "rgba(0,0,0,0.45)";
-  ctx.shadowBlur = 18;
-  ctx.fillStyle = "#fff";
-  if (words.eyebrow) {
-    ctx.font = isKhmer(words.eyebrow)
-      ? `500 34px ${font}`
-      : `italic 400 44px "Segoe Script", "Brush Script MT", "Snell Roundhand", cursive`;
-    ctx.fillText(ellipsis(ctx, words.eyebrow, wide), left + 4, 118);
-  }
-  if (words.title) {
-    ctx.font = `700 88px ${font}`;
-    const size = Math.min(88, (88 * wide) / ctx.measureText(words.title).width);
-    ctx.font = `700 ${size}px ${font}`;
-    ctx.fillText(words.title, left, 198);
-  }
-  if (words.subtitle) {
-    ctx.fillStyle = white(0.78);
-    ctx.font = `500 28px ${font}`;
-    ctx.fillText(ellipsis(ctx, words.subtitle, wide), left + 4, 262);
-  }
-  ctx.restore();
 
-  // Song list: the same rows as the classic layout. It scrolls when there are more songs than fit.
-  const khmer = songs.some((s) => isKhmer(s.title));
-  const height = LIST.bottom - LIST.top;
-  const { rowH, boxH, visible, offset } = rows(songs.length, index, change);
-  const listLeft = PANEL.x + 44;
-  const right = PANEL.x + PANEL.w - 44;
-  const fontSize = Math.min(38, rowH * 0.42);
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(listLeft - 2, LIST.top - 1, right - listLeft + 4, rowH * visible + 1);
-  ctx.clip();
-  songs.forEach((s, i) => {
-    const top = LIST.top + i * rowH - offset;
-    if (top > LIST.top + rowH * visible || top + rowH < LIST.top) return;
-    const on = i === index ? change : i === index - 1 ? 1 - change : 0;
-    const mid = top + boxH / 2;
-    ctx.fillStyle = white(0.035);
-    box(ctx, listLeft, top, right - listLeft, boxH, 22);
-    ctx.fill();
-    if (on > 0) {
-      ctx.globalAlpha = on;
-      const fill = ctx.createLinearGradient(listLeft, 0, right, 0);
-      fill.addColorStop(0, theme.from);
-      fill.addColorStop(1, theme.to);
-      ctx.fillStyle = fill;
+    // Song list: the same rows as the classic layout. It scrolls when there are more songs than fit.
+    const khmer = songs.some((s) => isKhmer(s.title));
+    const height = LIST.bottom - LIST.top;
+    const { rowH, boxH, visible, offset } = rows(songs.length, index, change);
+    const listLeft = PANEL.x + 44;
+    const right = PANEL.x + PANEL.w - 44;
+    const fontSize = Math.min(38, rowH * 0.42);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(listLeft - 2, LIST.top - 1, right - listLeft + 4, rowH * visible + 1);
+    ctx.clip();
+    songs.forEach((s, i) => {
+      const top = LIST.top + i * rowH - offset;
+      if (top > LIST.top + rowH * visible || top + rowH < LIST.top) return;
+      const on = i === index ? change : i === index - 1 ? 1 - change : 0;
+      const mid = top + boxH / 2;
+      ctx.fillStyle = white(0.035);
       box(ctx, listLeft, top, right - listLeft, boxH, 22);
       ctx.fill();
-      ctx.strokeStyle = white(0.42);
-      ctx.lineWidth = 1.5;
-      box(ctx, listLeft + 0.75, top + 0.75, right - listLeft - 1.5, boxH - 1.5, 21.25);
-      ctx.stroke();
-      ctx.globalAlpha = 1;
-    }
-    ctx.fillStyle = white(0.62 * (1 - on));
-    ctx.font = `500 ${fontSize * 0.62}px ${font}`;
-    spaced(ctx, numeral(i + 1, khmer), listLeft + 36, mid + 1, 1);
+      if (on > 0) {
+        ctx.globalAlpha = on;
+        const fill = ctx.createLinearGradient(listLeft, 0, right, 0);
+        fill.addColorStop(0, theme.from);
+        fill.addColorStop(1, theme.to);
+        ctx.fillStyle = fill;
+        box(ctx, listLeft, top, right - listLeft, boxH, 22);
+        ctx.fill();
+        ctx.strokeStyle = white(0.42);
+        ctx.lineWidth = 1.5;
+        box(ctx, listLeft + 0.75, top + 0.75, right - listLeft - 1.5, boxH - 1.5, 21.25);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+      }
+      ctx.fillStyle = white(0.62 * (1 - on));
+      ctx.font = `500 ${fontSize * 0.62}px ${font}`;
+      spaced(ctx, numeral(i + 1, khmer), listLeft + 36, mid + 1, 1);
 
-    ctx.fillStyle = white(0.72 + 0.28 * on);
-    ctx.font = `${on > 0.5 ? 700 : 500} ${fontSize * 0.62}px ${font}`;
-    ctx.textAlign = "right";
-    const time = clock(s.frames / FPS);
-    ctx.fillText(time, right - 32, mid + 1);
-    let end = right - 32 - ctx.measureText(time).width - 22;
-    ctx.textAlign = "left";
+      ctx.fillStyle = white(0.72 + 0.28 * on);
+      ctx.font = `${on > 0.5 ? 700 : 500} ${fontSize * 0.62}px ${font}`;
+      ctx.textAlign = "right";
+      const time = clock(s.frames / FPS);
+      ctx.fillText(time, right - 32, mid + 1);
+      let end = right - 32 - ctx.measureText(time).width - 22;
+      ctx.textAlign = "left";
 
-    if (on > 0 && words.nowPlaying) {
-      ctx.globalAlpha = on;
-      const small = isKhmer(words.nowPlaying);
-      ctx.font = `${small ? 700 : 900} ${small ? 18 : 14}px ${font}`;
-      const gap = small ? 0 : 2;
-      const text = small
-        ? ctx.measureText(words.nowPlaying).width
-        : [...words.nowPlaying].reduce((sum, ch) => sum + ctx.measureText(ch).width + gap, -gap);
-      ctx.fillStyle = white(0.24);
-      box(ctx, end - text - 36, mid - 17, text + 36, 34, 17);
-      ctx.fill();
-      ctx.strokeStyle = white(0.3);
-      ctx.lineWidth = 1;
-      ctx.stroke();
+      if (on > 0 && words.nowPlaying) {
+        ctx.globalAlpha = on;
+        const small = isKhmer(words.nowPlaying);
+        ctx.font = `${small ? 700 : 900} ${small ? 18 : 14}px ${font}`;
+        const gap = small ? 0 : 2;
+        const text = small
+          ? ctx.measureText(words.nowPlaying).width
+          : [...words.nowPlaying].reduce((sum, ch) => sum + ctx.measureText(ch).width + gap, -gap);
+        ctx.fillStyle = white(0.24);
+        box(ctx, end - text - 36, mid - 17, text + 36, 34, 17);
+        ctx.fill();
+        ctx.strokeStyle = white(0.3);
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.fillStyle = "#fff";
+        spaced(ctx, words.nowPlaying, end - text - 18, mid + 1, gap);
+        ctx.globalAlpha = 1;
+        end -= text + 56;
+      }
       ctx.fillStyle = "#fff";
-      spaced(ctx, words.nowPlaying, end - text - 18, mid + 1, gap);
-      ctx.globalAlpha = 1;
-      end -= text + 56;
-    }
-    ctx.fillStyle = "#fff";
-    ctx.font = `${on > 0.5 ? 700 : 500} ${fontSize}px ${font}`;
-    ctx.fillText(ellipsis(ctx, s.title, end - listLeft - 96), listLeft + 96, mid + 1);
+      ctx.font = `${on > 0.5 ? 700 : 500} ${fontSize}px ${font}`;
+      ctx.fillText(ellipsis(ctx, s.title, end - listLeft - 96), listLeft + 96, mid + 1);
+    });
+    ctx.restore();
   });
-  ctx.restore();
 };
 
 /** Moving parts: progress bar, times and the waveform of the song. */

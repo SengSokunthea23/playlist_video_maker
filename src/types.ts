@@ -5,16 +5,202 @@ export type Look = {
   theme: ThemeId;
   accent: string; // used when theme is "custom"
   panel: "glass" | "solid" | "clear";
-  spectrum: "bars" | "wave" | "dots";
+  /**
+   * "peaks": thin bars rising from a dotted line, bass on the left.
+   * "glow": needles of light pointed at both ends, drawing a soft wave, with a haze behind.
+   */
+  spectrum: "bars" | "wave" | "dots" | "peaks" | "glow";
   side: "left" | "right";
   khmerFont: "kantumruy" | "noto";
+  /** Floating lights on or off; how they look is in `motion`. */
   dust: boolean;
+  /** How the floating lights look and move. Without it: MOTION. */
+  motion?: Partial<Motion>;
   dim: number;
   /** Which layout draws the video. Without it: the classic one. */
-  design?: "classic" | "card" | "poster" | "cover" | "sthea";
+  design?: "classic" | "card" | "poster" | "cover" | "sthea" | "play";
+  /** Play Card only: fonts and spacing of the text, as in a design tool. Without it: PLAY_TYPE. */
+  type?: Typography;
+  /** Play Card only: the effects of each layer, as in a design tool. A layer not here uses PLAY_EFFECTS. */
+  effects?: Partial<Record<EffectLayer, Effect[]>>;
+  /** Play Card 16:9 only: layers hidden with the eye in the layers panel. */
+  hidden?: PlayLayer[];
+  /** Play Card 16:9: how the photo card and the panel are laid out. */
+  auto?: Partial<AutoLayout>;
+  /** Play Card 16:9: each layer's clip on the timeline; a layer without one is there all along. */
+  timeline?: Partial<Record<TrackLayer, LayerClip>>;
+  /** Rectangles, text, pictures and other shapes you put on the video yourself, back to front. */
+  elements?: DesignElement[];
+  /** Play Card 16:9 only: the gradient laid over the picture behind the playing song. Without it: BAND_FILL. */
+  bandFill?: Gradient;
+  /** Play Card 9:16 only: an album poster, or one song card. Without it: "album". */
+  tall?: "card" | "album";
   /** Cover flow and STHEA AI Song only: background lights that jump with the music. Without it: "strong". */
   lights?: "off" | "soft" | "strong";
 };
+/**
+ * How one piece of text looks, named and measured as in a design tool. Sizes are in the
+ * 1280 × 720 design's pixels, so the numbers match the design file; the video draws them 1.5 × larger.
+ */
+export type TextStyle = {
+  /** Font family name, as the design tool shows it. Empty, or not installed: the app's own font. */
+  font: string;
+  size: number;
+  /** Line height in % of the size; used where lines follow each other (the song list). */
+  lineHeight: number;
+  /** Space between letters in % of the size. */
+  letterSpacing: number;
+  /** Opacity of the outline, 0–1; 0 is no outline. */
+  stroke: number;
+  /** Outline colour, #rrggbb. Without it: black. */
+  strokeColor?: string;
+  /** Outline thickness in design pixels. Without it: 1. */
+  strokeWidth?: number;
+  /** Outline around the letters ("outside") or on their edge ("center"). Without it: "center". */
+  strokeAlign?: "outside" | "center";
+  /** Font for English letters and numbers; Khmer stays in `font`. Empty: `font` for everything. */
+  latinFont?: string;
+};
+
+/** Play Card text: each piece has its own style, like separate text layers. */
+export type Typography = {
+  title: TextStyle;
+  /** "Line below the name". */
+  credit: TextStyle;
+  list: TextStyle;
+  /** Moves the line below the name from its place, in design pixels: + is right and down. */
+  creditX: number;
+  creditY: number;
+  /** Moves the title from its place, in design pixels: + is right and down. */
+  titleX?: number;
+  titleY?: number;
+  /** Moves the whole song list from its place, in design pixels: + is right and down. */
+  listX?: number;
+  listY?: number;
+};
+
+/**
+ * One effect, as a design tool lists them. Sizes are in the 1280 × 720 design's pixels.
+ * - drop:  a shadow outside the layer
+ * - inner: a shadow inside the layer, along its edge
+ * - blur:  blurs the layer itself (on the panel: blurs what is seen through the glass)
+ * - noise: fine grain over the layer; `opacity` is its strength
+ * - glass: the layer as a piece of glass: `blur` is its frost, `opacity` its light's intensity,
+ *          with the angle, refraction, depth and dispersion below
+ */
+export type EffectType = "drop" | "inner" | "blur" | "noise" | "glass";
+export type Effect = {
+  type: EffectType;
+  visible: boolean;
+  x: number;
+  y: number;
+  blur: number;
+  /** #rrggbb */
+  color: string;
+  /** 0–1 */
+  opacity: number;
+  /** Glass: where the light comes from, in degrees: 0 from the right, 90 from above. */
+  angle?: number;
+  /** Glass: how much its edge bends what is behind it, 0–100. */
+  refraction?: number;
+  /** Glass: how thick its edge is, in design px. */
+  depth?: number;
+  /** Glass: rainbow fringes along its edge, 0–100. */
+  dispersion?: number;
+  /** Glass: how far the light spreads along its edge, 0–100. */
+  splay?: number;
+};
+/**
+ * The Play Card's two cards laid out as a design tool's auto layout: side by side in a frame that
+ * fills the video, with room round it (padding) and between them (gap). Sizes in design pixels.
+ */
+export type AutoLayout = {
+  /** "row": the photo card on the left; "reverse": the panel on the left. */
+  direction: "row" | "reverse";
+  gap: number;
+  padX: number;
+  padY: number;
+  /** The photo card's width; the panel fills the rest. */
+  photo: number;
+};
+/** Something you draw on the video yourself, with the toolbar over the preview. */
+export type ElementKind = "rect" | "ellipse" | "line" | "polygon" | "star" | "text" | "image";
+export type DesignElement = {
+  id: string;
+  kind: ElementKind;
+  name: string;
+  /** Drawn only in this shape of video. */
+  layout: Layout;
+  /** Place and size in design pixels: 1280 × 720 for 16:9, 720 × 1280 for 9:16. A line is `w` long. */
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** Degrees, clockwise, round the middle. */
+  rotation: number;
+  /** #rrggbb and 0–1. */
+  fill: string;
+  fillOpacity: number;
+  stroke: string;
+  strokeOpacity: number;
+  strokeWidth: number;
+  /** Corner radius of a rectangle or picture. */
+  radius: number;
+  opacity: number;
+  hidden?: boolean;
+  /** Text: its words, size in design pixels, weight and alignment. */
+  text?: string;
+  size?: number;
+  bold?: boolean;
+  align?: "left" | "center" | "right";
+  effects?: Effect[];
+};
+
+/** How a layer comes in or goes out on the timeline. */
+export type ClipMotion = "none" | "fade" | "up" | "down" | "left" | "right" | "zoom";
+/** The Play Card layers that have a track on the timeline. */
+export type TrackLayer = "title" | "credit" | "list" | "panel" | "photo" | "spectrum";
+/**
+ * A layer's clip on the timeline: when it is on screen, in seconds of the whole video, and how it
+ * comes in and goes out. `end` null keeps it to the end of the video.
+ */
+export type LayerClip = { start: number; end: number | null; in: ClipMotion; out: ClipMotion; dur: number };
+/** The Play Card layers that can be hidden. */
+export type PlayLayer = "photo" | "spectrum" | "panel" | "title" | "credit" | "list" | "band";
+/** The Play Card layers that take effects. */
+export type EffectLayer = "photo" | "panel" | "title" | "list";
+
+/** A gradient fill, as a design tool makes them. */
+export type GradientType = "linear" | "radial" | "angular" | "diamond";
+export type GradientStop = {
+  /** Place along the gradient, 0–1. */
+  at: number;
+  /** #rrggbb */
+  color: string;
+  /** 0–1 */
+  opacity: number;
+};
+export type Gradient = {
+  type: GradientType;
+  /** Direction in degrees: 0 runs left to right, 90 top to bottom. Linear and angular only. */
+  angle: number;
+  stops: GradientStop[];
+};
+
+/** Floating lights, as a style and a few settings. */
+export type MotionStyle = "dust" | "bokeh" | "snow" | "stars" | "fireflies" | "rain";
+export type Motion = {
+  style: MotionStyle;
+  /** How many, 0.2–2 × the usual. */
+  amount: number;
+  /** How big, 0.5–2 ×. */
+  size: number;
+  /** How fast, 0.2–3 ×. */
+  speed: number;
+  colour: "white" | "theme" | "warm";
+  direction: "up" | "down";
+};
+
 export type ThemeId = "midnight" | "violet" | "rose" | "amber" | "emerald" | "mono" | "custom";
 
 export type Words = {
@@ -29,7 +215,21 @@ export type Words = {
 
 export type PhotoFrame = { x: number; y: number; zoom: number };
 
-export type Settings = { layout: Layout; look: Look; words: Words; photo: PhotoFrame };
+export type Settings = {
+  layout: Layout;
+  look: Look;
+  words: Words;
+  /** Crop of the shared photo. */
+  photo: PhotoFrame;
+  /** Crop of each template design’s photo, by design. */
+  frames?: Partial<Record<string, PhotoFrame>>;
+  /**
+   * The look and the words of each template design, kept while another one is in use, so a
+   * change to one template never changes another. `look` and `words` are the one in use.
+   */
+  looks?: Partial<Record<string, Look>>;
+  texts?: Partial<Record<string, Words>>;
+};
 
 export type Song = {
   id: string;
