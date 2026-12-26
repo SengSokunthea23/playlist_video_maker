@@ -57,6 +57,8 @@ export type Scene = {
   photos?: Record<string, Picture>;
   /** Play Card: a picture behind the playing song in the list. */
   band?: Picture;
+  /** Play Card: songs' own pictures behind their playing row, by song id, in place of `band`. */
+  bands?: Record<string, Picture>;
   /** Play Card: the background's own picture; without it the photo, blurred, is the background. */
   backdrop?: Picture;
   /** Play Card: songs' own background pictures, by song id, in place of the template's. */
@@ -162,7 +164,7 @@ export class Renderer {
     const playTall = settings.look.design === "play" && settings.layout === "portrait";
     // Its other 9:16 style: an album poster.
     const album = playTall && (settings.look.tall ?? "album") === "album";
-    const inSong = songs.length ? Math.min(frame - from, songs[index].frames - 1) : 0;
+    const inSong = songs.length ? Math.min(Math.floor(frame - from), songs[index].frames - 1) : 0;
     // Layers with clips on the timeline come, go and move as their clips say.
     const total = songs.reduce((sum, s) => sum + s.frames, 0) / FPS;
     const clip = clipFor(settings.look, t, total);
@@ -206,6 +208,7 @@ export class Renderer {
       scene.photo,
       scene.photos,
       scene.band,
+      scene.bands,
       scene.backdrop,
       scene.backdrops,
       scene.panelPicture,
@@ -249,7 +252,7 @@ export class Renderer {
     }
     if (card) {
       if (songs.length) {
-        const local = Math.min(frame - from, songs[index].frames - 1);
+        const local = Math.min(Math.floor(frame - from), songs[index].frames - 1);
         clip(ctx, "list", whole_, () => drawCardEqualiser(ctx, songs.length, index, change, t));
         // On the photo card: it moves with the card's clip, and with its own.
         clip(ctx, "photo", CARD, () => {
@@ -268,7 +271,7 @@ export class Renderer {
     }
     if (play || playTall) {
       if (songs.length) {
-        const local = Math.min(frame - from, songs[index].frames - 1);
+        const local = Math.min(Math.floor(frame - from), songs[index].frames - 1);
         const levels = songs[index].levels.subarray(local * BANDS, (local + 1) * BANDS);
         if (album) {
           // On the poster: it moves with the poster's clip, and with its own.
@@ -336,7 +339,7 @@ export class Renderer {
     }
     if (poster) {
       if (songs.length) {
-        const local = Math.min(frame - from, songs[index].frames - 1);
+        const local = Math.min(Math.floor(frame - from), songs[index].frames - 1);
         clip(ctx, "list", whole_, () =>
           drawPosterEqualiser(ctx, { w, side: settings.look.side, count: songs.length, index, change, t, theme }),
         );
@@ -363,7 +366,7 @@ export class Renderer {
       clip(ctx, "list", { x: place.x, y: place.panelY, w: PANEL_W, h: place.panelH }, () =>
         this.equaliser(ctx, place, index, change, t),
       );
-      const local = Math.min(frame - from, songs[index].frames - 1);
+      const local = Math.min(Math.floor(frame - from), songs[index].frames - 1);
       clip(ctx, "spectrum", { x: place.x, y: place.barsY - 60, w: PANEL_W, h: 120 }, () =>
         this.spectrum(
           ctx,

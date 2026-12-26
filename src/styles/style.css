@@ -4494,3 +4494,756 @@ aside.right {
   color: var(--ink);
   font-size: 12px;
 }
+
+/* Export: preview on the left, settings in rows on the right, as a video editor's export window */
+dialog.exportdialog {
+  width: min(860px, calc(100vw - 32px));
+}
+.exportgrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(300px, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+.exportpreview {
+  margin: 0;
+  display: grid;
+  gap: 10px;
+}
+.exportpreview .frame {
+  position: relative;
+  overflow: hidden;
+  border-radius: 10px;
+  background: #000;
+  box-shadow: 0 0 0 1px #ffffff14;
+}
+.exportpreview .frame.tall {
+  width: 56%;
+  justify-self: center;
+}
+.exportpreview canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.exportpreview .badge {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: #000c;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.exportpreview figcaption {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.exportpreview figcaption b {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 13px;
+}
+.exportpreview figcaption span {
+  font-size: 12px;
+  color: var(--quiet);
+}
+.exportform {
+  display: grid;
+  gap: 12px;
+}
+.exrow {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+}
+.exrow > span:first-child {
+  font-size: 12px;
+  color: var(--quiet);
+}
+.exrow output {
+  font-size: 12px;
+  color: var(--ink);
+}
+.exname,
+.exportform select,
+.expart input {
+  height: 32px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: var(--field);
+  color: var(--ink);
+  font-size: 13px;
+}
+.exname {
+  display: flex;
+  align-items: center;
+  padding: 0 10px 0 0;
+}
+.exname:focus-within,
+.exportform select:focus,
+.expart input:focus {
+  border-color: var(--light);
+  outline: none;
+}
+.exname input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 10px;
+  border: 0;
+  outline: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+}
+.exname i {
+  font-style: normal;
+  font-size: 12px;
+  color: var(--faint);
+}
+.exportform select {
+  width: 100%;
+  padding: 0 8px;
+}
+.exseg {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--ground);
+}
+.exseg button {
+  flex: 1;
+  min-height: 28px;
+  padding: 0 6px;
+  border-radius: 5px;
+  background: none;
+  color: var(--quiet);
+  font-size: 12px;
+  font-weight: 600;
+}
+.exseg button:hover {
+  color: var(--ink);
+}
+.exseg button[aria-checked="true"] {
+  background: var(--hover);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px #ffffff1a;
+}
+.exnote {
+  margin: -4px 0 0 94px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--faint);
+}
+.expart {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.expart input {
+  width: 100%;
+  min-width: 0;
+  padding: 0 10px;
+  font-variant-numeric: tabular-nums;
+}
+.expart input.wrong {
+  border-color: var(--warn);
+}
+.expart i {
+  font-style: normal;
+  color: var(--faint);
+}
+.exactions {
+  align-items: center;
+  margin-top: 22px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.exchapters {
+  margin-right: auto;
+}
+.exsize {
+  font-size: 12px;
+  color: var(--quiet);
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 720px) {
+  .exportgrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Audio tab: which song, with steps to the one before and after */
+.ap-song {
+  display: grid;
+  gap: 8px;
+  padding: 14px 12px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.ap-label {
+  font-size: 11px;
+  font-weight: 700;
+}
+.ap-pick {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.ap-step {
+  flex: none;
+  width: 28px;
+  min-height: 32px;
+  padding: 0;
+  border-radius: 6px;
+  background: var(--ground);
+  font-size: 18px;
+  line-height: 1;
+  color: var(--quiet);
+}
+.ap-step:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--ink);
+}
+.ap-select {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  height: 32px;
+  padding-left: 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: var(--field);
+}
+.ap-select:focus-within {
+  border-color: var(--light);
+}
+.ap-note {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  background: #30a46c33;
+  color: #3dd68c;
+  font-size: 12px;
+}
+.ap-select select {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 6px;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+.ap-select option {
+  background: var(--raised);
+}
+.ap-song .hint {
+  margin: 0;
+}
+.ap-empty {
+  padding: 16px 12px;
+}
+
+/* A note where a setting does not reach songs that keep their own value */
+.ownnote {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 6px;
+  background: #f5b14c1a;
+  box-shadow: inset 0 0 0 1px #f5b14c40;
+}
+.ownnote p {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: #f5d29a;
+}
+.ownnote button {
+  justify-self: start;
+  min-height: 26px;
+  padding: 0 10px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+/* Thumbnail from the video, designed on its own */
+.thumbvideo {
+  display: grid;
+  gap: 0;
+  margin: 0 -12px;
+}
+.thumbvideo > .hint {
+  margin: 0 12px 4px;
+}
+.thumbsettings {
+  max-height: min(70dvh, 640px);
+  overflow: auto;
+}
+.thumbsel {
+  position: absolute;
+  border: 1.5px solid var(--light);
+  border-radius: 3px;
+  box-shadow: 0 0 0 1px #0006;
+  pointer-events: none;
+}
+.tv-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.tv-check input {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--light);
+}
+.tv-swatches {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 6px;
+}
+.tv-swatches button {
+  aspect-ratio: 1;
+  min-height: 0;
+  padding: 0;
+  border-radius: 8px;
+  box-shadow: inset 0 0 0 1px #ffffff1f;
+}
+.tv-swatches button[aria-checked="true"] {
+  box-shadow:
+    0 0 0 2px var(--raised),
+    0 0 0 4px var(--light);
+}
+.tv-swatches .tv-same {
+  background: var(--ground);
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--quiet);
+}
+.tv-texts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.tv-texts button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+  background: var(--ground);
+  font-size: 12px;
+}
+.tv-texts button b {
+  color: var(--faint);
+  font-size: 11px;
+}
+.tv-texts button span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.tv-texts button.on {
+  box-shadow: inset 0 0 0 1.5px var(--light);
+}
+.tv-texts .tv-add {
+  color: var(--light);
+  font-weight: 600;
+}
+.tv-edit {
+  display: grid;
+  gap: 10px;
+  margin-top: 4px;
+}
+.tv-edit textarea {
+  width: 100%;
+  min-height: 52px;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: var(--field);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  resize: vertical;
+}
+.tv-edit textarea:focus {
+  border-color: var(--light);
+  outline: none;
+}
+.tv-range {
+  display: grid;
+  grid-template-columns: 52px 1fr 40px;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--quiet);
+}
+.tv-range output {
+  text-align: right;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.tv-paint {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.tv-paint label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--quiet);
+  cursor: pointer;
+}
+.tv-paint input[type="color"] {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  cursor: pointer;
+}
+.tv-num {
+  margin-left: auto;
+  height: 28px;
+  padding: 0 8px 0 4px;
+  border-radius: 6px;
+  background: var(--field);
+}
+.tv-num input {
+  width: 38px;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--ink);
+  font-size: 12px;
+  text-align: right;
+}
+.tv-num i {
+  font-style: normal;
+  color: var(--faint);
+}
+.tv-flags {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.tv-flags .danger {
+  margin-left: auto;
+  color: var(--warn);
+}
+.thumbsettings {
+  overflow-x: hidden;
+}
+.thumbvideo {
+  margin: 0;
+}
+.thumbvideo > .hint {
+  margin: 0 0 4px;
+}
+.thumbvideo .group summary {
+  padding-left: 0;
+  padding-right: 0;
+}
+.thumbvideo .group > div {
+  padding-left: 0;
+  padding-right: 0;
+}
+.thumbvideo .field input,
+.thumbvideo .field textarea {
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: var(--field);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+}
+.thumbvideo .field textarea {
+  height: auto;
+  min-height: 34px;
+  padding: 7px 10px;
+  line-height: 1.4;
+}
+.thumbvideo .field input:focus,
+.thumbvideo .field textarea:focus {
+  border-color: var(--light);
+  outline: none;
+}
+
+/* Rows whose box shows focus itself: no second outline around the whole row */
+.exrow:has(input:focus-visible),
+.exrow:has(select:focus-visible),
+.exname input:focus-visible,
+.thumbvideo .field:has(input:focus-visible),
+.thumbvideo .field input:focus-visible,
+.tv-num:has(input:focus-visible),
+.tv-num input:focus-visible,
+.tv-range:has(input:focus-visible) {
+  outline: none;
+}
+.tv-num:focus-within {
+  box-shadow: inset 0 0 0 1px var(--light);
+}
+
+/* The Upload songs button looks as the old add row did */
+button.addrow {
+  width: 100%;
+  min-height: 48px;
+  text-align: left;
+  color: inherit;
+  font: inherit;
+}
+button.addrow .stack {
+  display: grid;
+}
+
+/* Upload songs: a link, a drop zone, and the list to check before adding */
+dialog.uploaddialog {
+  width: min(820px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
+}
+.uploaddialog h2 {
+  margin-bottom: 4px;
+}
+.up-lead {
+  margin: 0 0 16px;
+}
+.up-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 52px;
+  padding: 0 6px 0 14px;
+  border: 1px solid #ffffff14;
+  border-radius: 12px;
+  background: var(--ground);
+  box-shadow: 0 8px 24px #0005;
+}
+.up-link:focus-within {
+  border-color: var(--light);
+}
+.up-link > svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: var(--light);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+}
+.up-link input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--ink);
+  font-size: 14px;
+}
+.up-link .up-clear {
+  width: 28px;
+  min-height: 28px;
+  padding: 0;
+  background: none;
+  color: var(--faint);
+}
+.up-link .main {
+  min-height: 40px;
+  padding: 0 18px;
+  border-radius: 9px;
+}
+.up-drop {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  margin-top: 14px;
+  padding: 26px 16px;
+  border: 1.5px dashed #4a4a4a;
+  border-radius: 12px;
+  cursor: pointer;
+  text-align: center;
+  transition:
+    border-color 0.15s,
+    background 0.15s;
+}
+.up-drop:hover,
+.up-drop.over,
+.up-drop:has(input:focus-visible) {
+  border-color: var(--light);
+  background: #0d99ff12;
+  outline: none;
+}
+.up-drop input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+.up-drop svg {
+  width: 30px;
+  height: 30px;
+  margin-bottom: 4px;
+  fill: none;
+  stroke: var(--light);
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.up-drop strong {
+  font-size: 14px;
+}
+.up-drop span {
+  font-size: 12px;
+  color: var(--quiet);
+}
+.up-drop u {
+  color: var(--light);
+  text-decoration: none;
+}
+.uploaddialog .problem {
+  margin: 12px 0 0;
+}
+.up-table {
+  margin-top: 16px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.up-head,
+.up-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 70px 70px 84px 36px;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px 8px 12px;
+}
+.up-head {
+  background: var(--ground);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--quiet);
+}
+.up-row + .up-row,
+.up-head + .up-row {
+  border-top: 1px solid var(--line);
+}
+.up-row.failed {
+  opacity: 0.6;
+}
+.up-row.failed small {
+  color: var(--warn);
+}
+.up-name {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.up-name input {
+  width: 100%;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: var(--field);
+  color: var(--ink);
+  font-size: 13px;
+}
+.up-name input:focus {
+  border-color: var(--light);
+  outline: none;
+}
+.up-name small {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  padding-left: 2px;
+  font-size: 11px;
+  color: var(--faint);
+}
+.up-kind {
+  display: inline-block;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+.up-kind.mp3 {
+  background: #30a46c2e;
+  color: #3dd68c;
+}
+.up-kind.m4a {
+  background: #0d99ff2e;
+  color: #6cc2ff;
+}
+.up-num {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--quiet);
+}
+.up-spin {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border: 2px solid #ffffff2e;
+  border-top-color: var(--light);
+  border-radius: 50%;
+  animation: up-spin 0.8s linear infinite;
+}
+@keyframes up-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.up-actions {
+  align-items: center;
+  flex-wrap: wrap;
+}
+.up-artist {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: auto;
+  font-size: 12px;
+  cursor: pointer;
+}
+.up-artist input {
+  accent-color: var(--light);
+}
+.up-total {
+  margin-right: auto;
+  font-size: 12px;
+  color: var(--quiet);
+  font-variant-numeric: tabular-nums;
+}
+.up-artist + .up-total {
+  margin-right: 0;
+}

@@ -17,7 +17,43 @@ const EDGE = 52;
 
 export type Series = "sweet" | "sad" | "speed";
 export type ThumbWords = { big: string; small: string };
+/** A line of text of your own on the thumbnail made from the video: its place is the middle of it. */
+export type ThumbText = {
+  id: string;
+  text: string;
+  /** Middle of the text, 0–1 across and down the picture. */
+  x: number;
+  y: number;
+  /** Letter height in pixels of a 1280-wide picture. */
+  size: number;
+  colour: string;
+  bold: boolean;
+  /** Outline width in pixels, 0 for none, and its colour. */
+  stroke: number;
+  strokeColour: string;
+  shadow: boolean;
+  rotate: number;
+};
+
+/**
+ * "From the video" with changes of its own, for the thumbnail only: the video is not changed.
+ * Anything left out is as in the video.
+ */
+export type ThumbVideo = {
+  title?: string;
+  subtitle?: string;
+  theme?: "midnight" | "violet" | "rose" | "amber" | "emerald" | "mono";
+  /** The photo card shows the thumbnail's own photo instead of the video's. */
+  ownPhoto?: boolean;
+  /** The background is the thumbnail's own picture. */
+  ownBack?: boolean;
+  hideList?: boolean;
+  texts?: ThumbText[];
+};
+
 export type Thumb = {
+  /** "From the video": its own words, colour, pictures and text layers. */
+  video?: ThumbVideo;
   series: Series;
   words: Record<Series, ThumbWords>;
   side: "left" | "right";

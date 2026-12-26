@@ -66,16 +66,21 @@ const Row = (props: {
  */
 export const AudioPanel = ({
   song,
+  songs,
+  onPick,
   onStart,
   onChange,
-  onClose,
 }: {
   song: Song;
+  /** Every song, to choose which one to change. */
+  songs: Song[];
+  onPick: (id: string) => void;
   /** Before a change, so it can be undone. */
   onStart: () => void;
   onChange: (change: AudioChange) => void;
-  onClose: () => void;
 }) => {
+  const index = songs.findIndex((s) => s.id === song.id);
+  const own = (s: Song) => Boolean(s.volume || s.fadeIn || s.fadeOut);
   const length = song.frames / FPS;
   const longest = Math.max(0.1, Math.min(10, Math.floor((length / 2) * 10) / 10));
   const volume = song.volume ?? 0;
@@ -93,19 +98,46 @@ export const AudioPanel = ({
   };
   return (
     <>
-      <div className="selhead">
-        <div className="selrow">
-          <span className="selicon" aria-hidden="true">
-            ♪
+      <div className="ap-song">
+        <span className="ap-label">Song</span>
+        <div className="ap-pick">
+          <button
+            type="button"
+            className="ap-step"
+            aria-label="Song before"
+            title="Song before"
+            disabled={index <= 0}
+            onClick={() => onPick(songs[index - 1].id)}
+          >
+            ‹
+          </button>
+          <span className="ap-select">
+            <span className="ap-note" aria-hidden="true">
+              ♪
+            </span>
+            <select aria-label="Song to change" value={song.id} onChange={(event) => onPick(event.target.value)}>
+              {songs.map((s, i) => (
+                <option key={s.id} value={s.id}>
+                  {i + 1}. {s.title}
+                  {own(s) ? "  •" : ""}
+                </option>
+              ))}
+            </select>
           </span>
-          <span className="selname ap-title" title={song.title}>
-            {song.title}
-          </span>
-          <button type="button" className="link" onClick={onClose}>
-            Back to page
+          <button
+            type="button"
+            className="ap-step"
+            aria-label="Song after"
+            title="Song after"
+            disabled={index >= songs.length - 1}
+            onClick={() => onPick(songs[index + 1].id)}
+          >
+            ›
           </button>
         </div>
-        <p className="hint small">Audio of the song picked on the timeline. Only this song changes.</p>
+        <p className="hint small">
+          Only this song changes. Click a song on the timeline to pick it; • marks songs with their own sound.
+        </p>
       </div>
       <section className="audiopanel" aria-label="Basic audio">
         <header>

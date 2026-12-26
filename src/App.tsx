@@ -12,6 +12,7 @@ import { ElementPanel } from "./components/ElementPanel";
 import { AudioPanel } from "./components/AudioPanel";
 import { BackgroundPanel } from "./components/BackgroundPanel";
 import { PanelImagePanel } from "./components/PanelImagePanel";
+import { UploadDialog } from "./components/UploadDialog";
 import { SHAPES, Toolbar, type Tool } from "./components/Toolbar";
 import { type Handle, elementAt, resized, textHeight } from "./video/elements";
 import { family } from "./utils/draw";
@@ -279,7 +280,7 @@ const Resizer = ({
 const DEMO_TITLES = ["យប់ស្ងាត់", "ផ្លូវឆ្ងាយ", "ភ្លៀងធ្លាក់", "ពន្លឺផ្កាយ", "ខ្យល់ទន្លេ", "រាត្រីសួស្តី"];
 // Like a design tool: what is in the video on the left, how it looks on the right.
 const LEFT_TABS = ["Songs", "Templates", "Layers"] as const;
-const TABS = ["Design", "Text", "Short"] as const;
+const TABS = ["Design", "Text", "Audio", "Short"] as const;
 type LeftTab = (typeof LEFT_TABS)[number];
 type Tab = (typeof TABS)[number];
 
@@ -304,7 +305,10 @@ const fetchBlob = async (path: string) => {
   return response.blob();
 };
 
-const isAudio = (file: File) => file.type.startsWith("audio/") || /\.(mp3|wav|m4a|aac|flac|ogg|opus)$/i.test(file.name);
+/** Songs are MP3 or M4A files. */
+const isAudio = (file: File) =>
+  /\.(mp3|m4a)$/i.test(file.name) ||
+  ["audio/mpeg", "audio/mp3", "audio/mp4", "audio/x-m4a", "audio/m4a"].includes(file.type);
 const titleFrom = (name: string) => name.replace(/\.[^.]+$/, "").replace(/^\d+[\s._-]+/, "") || name;
 const ICONS = {
   play: "M7 4.5v15l12-7.5z",
@@ -429,6 +433,8 @@ export const App = () => {
   /** Play Card: songs' own background pictures, by song id. */
   const [songBacks, setSongBacks] = useState<Record<string, ImageBitmap>>({});
   const checkedBacks = useRef(new Set<string>());
+  /** Play Card: songs' own pictures behind their playing row, by song id. */
+  const [songBands, setSongBands] = useState<Record<string, ImageBitmap>>({});
   /** Play Card: each template's own picture for the panel's image fill, by design. */
   const [panelPics, setPanelPics] = useState<Record<string, ImageBitmap>>({});
   const [mine, setMine] = useState<Template[]>(storage.loadTemplates);
@@ -441,6 +447,7 @@ export const App = () => {
   const [notice, setNotice] = useState<{ text: string; undo?: () => void } | null>(null);
   const [dropping, setDropping] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const [thumbnail, setThumbnail] = useState(false);
   const [templateName, setTemplateName] = useState("");
   const [guide, setGuide] = useState(false);
@@ -638,11 +645,12 @@ export const App = () => {
             band: band ?? undefined,
             backdrop: backdrops[design],
             backdrops: songBacks,
+            bands: songBands,
             panelPicture: panelPics[design],
             pictures: elPics,
           }
         : null,
-    [sceneSettings, songs, shownPhoto, photos, band, backdrops, songBacks, panelPics, design, elPics],
+    [sceneSettings, songs, shownPhoto, photos, band, backdrops, songBacks, songBands, panelPics, design, elPics],
   );
 
   useEffect(() => {
@@ -758,7 +766,31 @@ export const App = () => {
       const found = list.filter((entry): entry is readonly [string, ImageBitmap] => entry[1] !== null);
       if (found.length) setSongBacks((all) => ({ ...all, ...Object.fromEntries(found) }));
     });
+    void Promise.all(
+      ids.map(async (id) => {
+        const blob = await storage.loadPicture(`band:${id}`);
+        return [id, blob ? await openPhoto(blob).catch(() => null) : null] as const;
+      }),
+    ).then((list) => {
+      const found = list.filter((entry): entry is readonly [string, ImageBitmap] => entry[1] !== null);
+      if (found.length) setSongBands((all) => ({ ...all, ...Object.fromEntries(found) }));
+    });
   }, [lists, ready]);
+  /** Gives one song its own picture behind its playing row, or null: the one for all songs again. */
+  const setSongBand = async (id: string, file: File | null) => {
+    if (!file) {
+      setSongBands(({ [id]: _gone, ...rest }) => rest);
+      void storage.savePicture(`band:${id}`, null);
+      return;
+    }
+    try {
+      const bitmap = await openPhoto(file);
+      setSongBands((all) => ({ ...all, [id]: bitmap }));
+      void storage.savePicture(`band:${id}`, file);
+    } catch {
+      setNotice({ text: `${file.name} could not be opened as a picture.` });
+    }
+  };
   /** Gives one song its own background picture, or null: the template's again. */
   const setSongBack = async (id: string, file: File | null) => {
     if (!file) {
@@ -1037,6 +1069,15 @@ export const App = () => {
       void storage.saveSong(a).then(() => storage.saveSong(b));
     }
     setPhotos((all) => (all[song.id] ? { ...all, [a.id]: all[song.id], [b.id]: all[song.id] } : all));
+    // Both pieces keep the song's own row picture.
+    if (songBands[song.id]) {
+      setSongBands((all) => ({ ...all, [a.id]: all[song.id], [b.id]: all[song.id] }));
+      void storage.loadPicture(`band:${song.id}`).then((blob) => {
+        if (!blob) return;
+        void storage.savePicture(`band:${a.id}`, blob);
+        void storage.savePicture(`band:${b.id}`, blob);
+      });
+    }
     // Both pieces keep the song's own background picture.
     if (songBacks[song.id]) {
       setSongBacks((all) => ({ ...all, [a.id]: all[song.id], [b.id]: all[song.id] }));
@@ -1129,6 +1170,22 @@ export const App = () => {
   const current = songs.length ? songAt(songs, position).index : -1;
   /** The song picked on the timeline, whose sound the right panel then shows. */
   const pickedSong = selSong ? (songs.find((s) => s.id === selSong) ?? null) : null;
+  /**
+   * Songs that keep their own value for some settings, set with "This song": changing those for
+   * all songs does not reach them. Shown where the settings are, with a way to let them follow.
+   */
+  const ownedBy = (keys: (keyof Look)[]) => songs.filter((s) => s.look && keys.some((k) => k in (s.look as object)));
+  const followAll = (keys: (keyof Look)[]) => {
+    for (const s of ownedBy(keys)) {
+      const rest = { ...s.look };
+      for (const k of keys) delete rest[k];
+      patchSong(s.id, { look: rest });
+    }
+  };
+  const LIGHT_KEYS: (keyof Look)[] = ["dust", "motion"];
+  const lightOwners = scope === "song" ? [] : ownedBy(LIGHT_KEYS);
+  /** The Audio tab changes the song picked on the timeline, or else the one playing now. */
+  const audioSong = pickedSong ?? songs[current] ?? null;
   const demo = songs.some((song) => song.id.startsWith("demo-"));
   const theme = themeOf(look);
 
@@ -1136,6 +1193,9 @@ export const App = () => {
   const ownSong = scope === "song" ? songs[current] : undefined;
   const perSong = Boolean(ownSong);
   const vlook: Look = { ...look, ...ownSong?.look };
+  /** The picture behind the playing row: this song's own, or the one for all songs. */
+  const ownRow = Boolean(ownSong && songBands[ownSong.id]);
+  const rowPic = (ownSong && songBands[ownSong.id]) || band;
   const vmotion: Motion = { ...MOTION, ...vlook.motion };
   const editMotion = (change: Partial<Motion>) => editLook({ motion: { ...vlook.motion, ...change } });
   const vwords: Words = { ...words, ...ownSong?.words };
@@ -1814,32 +1874,26 @@ export const App = () => {
                   Playlist <small>{songs.length}</small>
                   <span className="total">{clock(total / FPS)}</span>
                 </h2>
-                <label className={`fillrow addrow${adding ? " busy" : ""}`}>
-                  <input
-                    id="add-songs"
-                    type="file"
-                    accept="audio/*,.mp3,.wav,.m4a,.flac,.ogg"
-                    multiple
-                    disabled={Boolean(adding)}
-                    onChange={(event) => {
-                      if (event.target.files) void addFiles(event.target.files);
-                      event.target.value = "";
-                    }}
-                  />
+                <button
+                  type="button"
+                  className={`fillrow addrow${adding ? " busy" : ""}`}
+                  disabled={Boolean(adding)}
+                  onClick={() => setUploading(true)}
+                >
                   <span className="chip plus" aria-hidden="true">
                     <Icon name="add" />
                   </span>
                   <span className="stack">
-                    <strong>{adding || "Add songs"}</strong>
+                    <strong>{adding || "Upload songs"}</strong>
                     <small>
                       {adding
                         ? "Long songs take a few seconds"
                         : demo
-                          ? "MP3, WAV, M4A · replaces the demo music"
-                          : "MP3, WAV, M4A · or drop files anywhere"}
+                          ? "MP3, M4A · replaces the demo music"
+                          : "MP3, M4A · files or a link"}
                     </small>
                   </span>
-                </label>
+                </button>
                 {copyFrom.length > 0 && (
                   <label className="field copyfrom" htmlFor="copy-songs">
                     <span>Copy songs from another template</span>
@@ -2306,7 +2360,7 @@ export const App = () => {
                 setSelSong(id);
                 if (id) {
                   setSelEl(null);
-                  setTab("Design");
+                  setTab("Audio");
                 }
               }}
               onDelete={deleteSelSong}
@@ -2698,15 +2752,17 @@ export const App = () => {
                 onClose={() => setSelEl(null)}
               />
             )}
-            {tab === "Design" && !selElement && pickedSong && (
+            {tab === "Audio" && audioSong && (
               <AudioPanel
-                song={pickedSong}
+                song={audioSong}
+                songs={songs}
+                onPick={setSelSong}
                 onStart={remember}
-                onChange={(change) => patchSong(pickedSong.id, change)}
-                onClose={() => setSelSong(null)}
+                onChange={(change) => patchSong(audioSong.id, change)}
               />
             )}
-            {tab === "Design" && !selElement && !pickedSong && (
+            {tab === "Audio" && !audioSong && <p className="hint ap-empty">Add songs to change their sound.</p>}
+            {tab === "Design" && !selElement && (
               <>
                 {scopeBar}
                 {layered && (
@@ -3016,10 +3072,18 @@ export const App = () => {
                 {layered && sel === "list" && (
                   <Group title="Now playing row">
                     <div className="fillrow">
-                      {band ? <PhotoChip photo={band} /> : <span className="chip empty-chip" aria-hidden="true" />}
+                      {rowPic ? <PhotoChip photo={rowPic} /> : <span className="chip empty-chip" aria-hidden="true" />}
                       <span>
-                        {band ? "Row picture" : "No picture"}
-                        <small>Wide image</small>
+                        {ownRow ? "Song picture" : rowPic ? "Row picture" : "No picture"}
+                        <small>
+                          {ownRow
+                            ? ownSong!.title
+                            : ownSong
+                              ? band
+                                ? "Same as all songs"
+                                : "None for all songs"
+                              : "Wide image, for all songs"}
+                        </small>
                       </span>
                       <label className="button">
                         <input
@@ -3028,25 +3092,25 @@ export const App = () => {
                           accept="image/*"
                           onChange={(event) => {
                             const file = event.target.files?.[0];
-                            if (file) void setBandPhoto(file);
+                            if (file) void (ownSong ? setSongBand(ownSong.id, file) : setBandPhoto(file));
                             event.target.value = "";
                           }}
                         />
-                        {band ? "Replace" : "Upload"}
+                        {ownSong ? (ownRow ? "Replace" : "Own picture") : band ? "Replace" : "Upload"}
                       </label>
-                      {band && (
+                      {(ownSong ? ownRow : band) && (
                         <button
                           type="button"
                           className="icon"
-                          aria-label="Remove the row picture"
-                          title="Remove"
-                          onClick={() => void setBandPhoto(null)}
+                          aria-label={ownSong ? "Use the picture of all songs again" : "Remove the row picture"}
+                          title={ownSong ? "Use the picture of all songs again" : "Remove"}
+                          onClick={() => void (ownSong ? setSongBand(ownSong.id, null) : setBandPhoto(null))}
                         >
                           <Icon name="remove" />
                         </button>
                       )}
                     </div>
-                    {band && (
+                    {rowPic && (
                       <>
                         <div className="subhead">
                           <span>Overlay</span>
@@ -3066,7 +3130,10 @@ export const App = () => {
                         />
                       </>
                     )}
-                    <p className="hint small">A wide picture works best: the row is about 10 times wider than tall.</p>
+                    <p className="hint small">
+                      A wide picture works best: the row is about 10 times wider than tall.
+                      {!ownSong && " For one song only, switch Change to This song."}
+                    </p>
                   </Group>
                 )}
                 {layered && sel === "panel" && (
@@ -3260,6 +3327,19 @@ export const App = () => {
                       ]}
                       onChange={(value) => editLook({ dust: value === "on" })}
                     />
+                    {lightOwners.length > 0 && (
+                      <div className="ownnote" role="note">
+                        <p>
+                          {lightOwners.length === 1
+                            ? `“${lightOwners[0].title}” keeps its own floating lights`
+                            : `${lightOwners.length} songs keep their own floating lights`}
+                          , set with This song, so this does not change {lightOwners.length === 1 ? "it" : "them"}.
+                        </p>
+                        <button type="button" onClick={() => followAll(LIGHT_KEYS)}>
+                          Use these for all songs
+                        </button>
+                      </div>
+                    )}
                     {vlook.dust && (
                       <>
                         <fieldset className="motion-styles">
@@ -3393,6 +3473,17 @@ export const App = () => {
           songs={songs}
           video={scene}
           onClose={() => setThumbnail(false)}
+        />
+      )}
+      {uploading && (
+        <UploadDialog
+          template={designName(design)}
+          onAdd={(added) => {
+            for (const song of added) void storage.saveSong(song);
+            // Your first own songs replace the demo songs.
+            setSongs((current) => [...current.filter((s) => !s.id.startsWith("demo-")), ...added]);
+          }}
+          onClose={() => setUploading(false)}
         />
       )}
       {exporting && scene && <ExportDialog scene={scene} clip={clip} onClose={() => setExporting(false)} />}

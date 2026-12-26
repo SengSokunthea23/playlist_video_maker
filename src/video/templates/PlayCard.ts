@@ -996,7 +996,7 @@ const nowPlaying = (
   box(ctx, r.x, r.y, r.w, r.h, round);
   ctx.clip();
   // Your own picture behind the row, filling it, darkened so the name stays readable.
-  const picture = scene.band;
+  const picture = scene.bands?.[scene.songs[i]?.id] ?? scene.band;
   if (picture) {
     const zoom = Math.max(r.w / picture.width, r.h / picture.height);
     const pw = picture.width * zoom;

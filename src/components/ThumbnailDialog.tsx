@@ -4,6 +4,8 @@ import { openPhoto } from "../utils/photo";
 import { Renderer, type Scene, sizeOf, totalFrames } from "../video/renderer";
 import { FPS, clock } from "../video/audio";
 import * as storage from "../utils/storage";
+import { family } from "../utils/draw";
+import { ThumbVideoPanel } from "./ThumbVideoPanel";
 import {
   MOODS,
   type Series,
@@ -12,6 +14,8 @@ import {
   THUMB,
   THUMB_DEFAULTS,
   type Thumb,
+  type ThumbText,
+  type ThumbVideo,
   type ThumbWords,
   drawTallThumbnail,
   drawThumbnail,
@@ -34,6 +38,48 @@ const MAIN = "main";
 const OWN = "own";
 const SMALLEST = 88; // big words below this size cannot be read in a list on a phone
 
+type Box = { id: string; x: number; y: number; w: number; h: number; rotate: number };
+/** Draws your own lines of text on the picture; returns where each one is, in canvas pixels. */
+const drawTexts = (canvas: HTMLCanvasElement, texts: ThumbText[], font: string): Box[] => {
+  const ctx = canvas.getContext("2d")!;
+  const k = canvas.width / 1280;
+  return texts.map((t) => {
+    const size = t.size * k;
+    const lines = t.text.split("\n");
+    const lineH = size * 1.2;
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.translate(t.x * canvas.width, t.y * canvas.height);
+    ctx.rotate((t.rotate * Math.PI) / 180);
+    ctx.font = `${t.bold ? 800 : 500} ${size}px ${font}`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.lineJoin = "round";
+    const w = Math.max(...lines.map((line) => ctx.measureText(line).width), size * 0.5);
+    const h = lineH * lines.length;
+    lines.forEach((line, i) => {
+      const y = (i - (lines.length - 1) / 2) * lineH;
+      if (t.shadow) {
+        ctx.shadowColor = "rgba(0,0,0,0.55)";
+        ctx.shadowBlur = size * 0.18;
+        ctx.shadowOffsetY = size * 0.05;
+      }
+      if (t.stroke > 0) {
+        ctx.strokeStyle = t.strokeColour;
+        ctx.lineWidth = t.stroke * 2 * k;
+        ctx.strokeText(line, 0, y);
+        ctx.shadowColor = "transparent";
+      }
+      ctx.fillStyle = t.colour;
+      ctx.fillText(line, 0, y);
+      ctx.shadowColor = "transparent";
+    });
+    ctx.restore();
+    const pad = t.stroke * k + size * 0.08;
+    return { id: t.id, x: t.x * canvas.width, y: t.y * canvas.height, w: w + pad * 2, h: h + pad, rotate: t.rotate };
+  });
+};
+
 export const ThumbnailDialog = ({ tall: startTall, photo, photos, songs, video, onClose }: Props) => {
   const dialog = useRef<HTMLDialogElement>(null);
   const picture = useRef<HTMLCanvasElement>(null);
@@ -46,20 +92,33 @@ export const ThumbnailDialog = ({ tall: startTall, photo, photos, songs, video, 
   const [logo, setLogo] = useState<ImageBitmap | null>(null);
   const [size, setSize] = useState(SMALLEST);
   const [problem, setProblem] = useState("");
+  const [back, setBack] = useState<ImageBitmap | null>(null);
+  const [selText, setSelText] = useState<string | null>(null);
+  const [boxes, setBoxes] = useState<Box[]>([]);
+  const textDrag = useRef<{ id: string; dx: number; dy: number } | null>(null);
   const change = (part: Partial<Thumb>) => setThumb((t) => ({ ...t, ...part }));
+  const tv: ThumbVideo = thumb.video ?? {};
+  const changeTv = (part: Partial<ThumbVideo>) =>
+    setThumb((t) => {
+      const next: ThumbVideo = { ...t.video, ...part };
+      for (const key of Object.keys(next) as (keyof ThumbVideo)[]) if (next[key] === undefined) delete next[key];
+      return { ...t, video: next };
+    });
 
   useEffect(() => {
     dialog.current?.showModal();
     let live = true;
     void (async () => {
-      const [savedPhoto, savedLogo] = await Promise.all([
+      const [savedPhoto, savedLogo, savedBack] = await Promise.all([
         storage.loadPicture("thumb-photo"),
         storage.loadPicture("thumb-logo"),
+        storage.loadPicture("thumb-back"),
       ]);
-      const [a, b] = await Promise.all(
-        [savedPhoto, savedLogo].map((blob) => (blob ? openPhoto(blob).catch(() => null) : null)),
+      const [a, b, c] = await Promise.all(
+        [savedPhoto, savedLogo, savedBack].map((blob) => (blob ? openPhoto(blob).catch(() => null) : null)),
       );
       if (!live) return;
+      if (c) setBack((now) => now ?? c);
       // A picture chosen while the saved ones were loading stays.
       if (a) {
         setOwn((now) => now ?? a);
@@ -76,15 +135,36 @@ export const ThumbnailDialog = ({ tall: startTall, photo, photos, songs, video, 
   // "From the video": the design of the video itself, every song in its list and none playing,
   // with every layer in place (the timeline's comings and goings left out). Its shape is the video's.
   const fromVideo = Boolean(video) && thumb.fromVideo !== false;
-  const still = useMemo<Scene | null>(
-    () =>
-      video && {
-        ...video,
-        still: true,
-        settings: { ...video.settings, look: { ...video.settings.look, timeline: undefined } },
+  const ownPhoto = tv.ownPhoto && own;
+  const ownBack = tv.ownBack && back;
+  const still = useMemo<Scene | null>(() => {
+    if (!video) return null;
+    const look = video.settings.look;
+    return {
+      ...video,
+      still: true,
+      // The thumbnail's own photo and background, in place of the video's and its songs'.
+      photo: ownPhoto || video.photo,
+      photos: ownPhoto ? {} : video.photos,
+      backdrop: ownBack || video.backdrop,
+      backdrops: ownBack ? {} : video.backdrops,
+      settings: {
+        ...video.settings,
+        words: {
+          ...video.settings.words,
+          title: tv.title ?? video.settings.words.title,
+          subtitle: tv.subtitle ?? video.settings.words.subtitle,
+        },
+        look: {
+          ...look,
+          timeline: undefined,
+          theme: tv.theme ?? look.theme,
+          hidden: tv.hideList ? [...(look.hidden ?? []), "list"] : look.hidden,
+        },
       },
-    [video],
-  );
+    };
+  }, [video, ownPhoto, ownBack, tv.title, tv.subtitle, tv.theme, tv.hideList]);
+  const font = family(video?.settings.look.khmerFont ?? "kantumruy");
   const shapeTall = fromVideo ? video?.settings.layout === "portrait" : tall;
   const length = clock(totalFrames(songs) / FPS);
   const scene = useMemo(() => ({ thumb, photo: shown, logo }), [thumb, shown, logo]);
@@ -98,9 +178,11 @@ export const ThumbnailDialog = ({ tall: startTall, photo, photos, songs, video, 
       const first = still.songs[0];
       const renderer = new Renderer(picture.current, (shapeTall ? TALL.w : THUMB.w) / sizeOf(still.settings).w);
       renderer.draw(still, first ? Math.floor(first.frames * 0.4) : 0);
+      setBoxes(drawTexts(picture.current, tv.texts ?? [], font));
       setSize(0);
     } else {
       setSize(tall ? drawTallThumbnail(picture.current, scene) : drawThumbnail(picture.current, scene));
+      setBoxes([]);
     }
     const ctx = tiny.current.getContext("2d")!;
     ctx.imageSmoothingQuality = "high";
@@ -108,7 +190,7 @@ export const ThumbnailDialog = ({ tall: startTall, photo, photos, songs, video, 
     ctx.clearRect(0, 0, width, height);
     if (shapeTall) ctx.drawImage(picture.current, 0, TALL_GRID.y, TALL.w, TALL_GRID.h, 0, 0, width, height);
     else ctx.drawImage(picture.current, 0, 0, width, height);
-  }, [scene, tall, fromVideo, still, shapeTall]);
+  }, [scene, tall, fromVideo, still, shapeTall, tv.texts, font]);
 
   const crop = tall ? "tallFrame" : "frame";
   const smallest = tall ? 110 : SMALLEST;
@@ -142,7 +224,7 @@ export const ThumbnailDialog = ({ tall: startTall, photo, photos, songs, video, 
           return;
         }
         const link = document.createElement("a");
-        const name = (fromVideo ? (video?.settings.words.title ?? "") : words.big)
+        const name = (fromVideo ? (tv.title ?? video?.settings.words.title ?? "") : words.big)
           .replace(/\s+/g, " ")
           .replace(/[^\p{L}\p{M}\p{N} _-]/gu, "")
           .trim();
@@ -190,11 +272,40 @@ export const ThumbnailDialog = ({ tall: startTall, photo, photos, songs, video, 
               aria-label={fromVideo ? "Preview of the thumbnail" : "Preview of the thumbnail. Drag to move the photo."}
               style={fromVideo ? { cursor: "default" } : undefined}
               onPointerDown={(event) => {
-                if (fromVideo) return;
+                if (fromVideo) {
+                  // A text of your own under the pointer is picked and dragged; elsewhere nothing is.
+                  const el = event.currentTarget;
+                  const rect = el.getBoundingClientRect();
+                  const px = ((event.clientX - rect.left) / rect.width) * el.width;
+                  const py = ((event.clientY - rect.top) / rect.height) * el.height;
+                  const hit = [...boxes]
+                    .reverse()
+                    .find((b) => Math.abs(px - b.x) <= b.w / 2 && Math.abs(py - b.y) <= b.h / 2);
+                  setSelText(hit?.id ?? null);
+                  if (hit) {
+                    el.setPointerCapture(event.pointerId);
+                    textDrag.current = { id: hit.id, dx: px - hit.x, dy: py - hit.y };
+                  }
+                  return;
+                }
                 event.currentTarget.setPointerCapture(event.pointerId);
                 drag.current = { x: event.clientX, y: event.clientY };
               }}
               onPointerMove={(event) => {
+                const moving = textDrag.current;
+                if (moving) {
+                  const el = event.currentTarget;
+                  const rect = el.getBoundingClientRect();
+                  const x = ((event.clientX - rect.left) / rect.width) * el.width - moving.dx;
+                  const y = ((event.clientY - rect.top) / rect.height) * el.height - moving.dy;
+                  const clampTo = (v: number) => Math.min(1, Math.max(0, v));
+                  changeTv({
+                    texts: (tv.texts ?? []).map((t) =>
+                      t.id === moving.id ? { ...t, x: clampTo(x / el.width), y: clampTo(y / el.height) } : t,
+                    ),
+                  });
+                  return;
+                }
                 const last = drag.current;
                 if (!last) return;
                 const rect = event.currentTarget.getBoundingClientRect();
@@ -211,9 +322,32 @@ export const ThumbnailDialog = ({ tall: startTall, photo, photos, songs, video, 
                   };
                 });
               }}
-              onPointerUp={() => (drag.current = null)}
-              onPointerCancel={() => (drag.current = null)}
+              onPointerUp={() => {
+                drag.current = null;
+                textDrag.current = null;
+              }}
+              onPointerCancel={() => {
+                drag.current = null;
+                textDrag.current = null;
+              }}
             />
+            {fromVideo &&
+              boxes
+                .filter((b) => b.id === selText)
+                .map((b) => (
+                  <i
+                    key={b.id}
+                    className="thumbsel"
+                    aria-hidden="true"
+                    style={{
+                      left: `${((b.x - b.w / 2) / (picture.current?.width ?? 1)) * 100}%`,
+                      top: `${((b.y - b.h / 2) / (picture.current?.height ?? 1)) * 100}%`,
+                      width: `${(b.w / (picture.current?.width ?? 1)) * 100}%`,
+                      height: `${(b.h / (picture.current?.height ?? 1)) * 100}%`,
+                      transform: `rotate(${b.rotate}deg)`,
+                    }}
+                  />
+                ))}
             {!shapeTall && <span aria-hidden="true">{length}</span>}
           </div>
           <div className="thumbsmall">
@@ -258,11 +392,26 @@ export const ThumbnailDialog = ({ tall: startTall, photo, photos, songs, video, 
               onChange={(kind) => change({ fromVideo: kind === "video" })}
             />
           )}
-          {fromVideo && (
-            <p className="hint">
-              The design of your video with all its songs in the list, none of them playing. Change the colours, words
-              and photo in the editor; the shape follows the video ({shapeTall ? "TikTok 9:16" : "YouTube 16:9"}).
-            </p>
+          {fromVideo && video && (
+            <ThumbVideoPanel
+              tv={tv}
+              videoTitle={video.settings.words.title}
+              videoSubtitle={video.settings.words.subtitle}
+              own={own}
+              back={back}
+              selected={selText}
+              onChange={changeTv}
+              onSelect={setSelText}
+              onPhoto={(file) => void choose(file, "thumb-photo")}
+              onBack={(file) => {
+                void openPhoto(file)
+                  .then((bitmap) => {
+                    setBack(bitmap);
+                    void storage.savePicture("thumb-back", file);
+                  })
+                  .catch(() => setProblem(`Could not read ${file.name}`));
+              }}
+            />
           )}
           {!fromVideo && (
             <>

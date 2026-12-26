@@ -101,11 +101,13 @@ export const loadPhoto = () => run<Blob | undefined>("readonly", (s) => s.get("p
 type PictureKey =
   | "thumb-photo"
   | "thumb-logo"
+  | "thumb-back"
   | "band-photo"
   | `photo:${string}`
   | `el:${string}`
   | `back:${string}`
-  | `panel:${string}`;
+  | `panel:${string}`
+  | `band:${string}`;
 export const savePicture = async (key: PictureKey, blob: Blob | null) => {
   if (blob) await run("readwrite", (s) => s.put(blob, key));
   else await run("readwrite", (s) => s.delete(key));
