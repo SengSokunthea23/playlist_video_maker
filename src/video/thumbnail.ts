@@ -51,7 +51,26 @@ export type ThumbVideo = {
   texts?: ThumbText[];
 };
 
+/** One file "Save thumbnail" makes, as an export row of a design tool: its size, format and name ending. */
+export type ThumbExport = {
+  /** "2x" times the picture, or "512w" / "512h" pixels wide or high. */
+  scale: string;
+  format: "jpg" | "png" | "webp";
+  /** Added to the end of the file name, as "@2x". */
+  suffix: string;
+};
+export const EXPORT_SCALES = ["0.5x", "0.75x", "1x", "1.5x", "2x", "3x", "4x", "512w", "512h"] as const;
+/** Pixels per pixel of the picture for an export size. */
+export const exportScale = (scale: string, w: number, h: number) => {
+  const n = parseFloat(scale) || 1;
+  if (scale.endsWith("w")) return n / w;
+  if (scale.endsWith("h")) return n / h;
+  return n;
+};
+
 export type Thumb = {
+  /** The files Save thumbnail makes; one 1x JPG when not set. */
+  exports?: ThumbExport[];
   /** "From the video": its own words, colour, pictures and text layers. */
   video?: ThumbVideo;
   series: Series;
@@ -151,8 +170,10 @@ const drawLogo = (ctx: Ctx, thumb: Thumb, logo: ImageBitmap | null, x: number, y
   ctx.textAlign = "left";
   ctx.save();
   ctx.shadowColor = "rgba(0,0,0,0.5)";
-  ctx.shadowBlur = 14;
-  ctx.shadowOffsetY = 3;
+  // Shadows are in pixels of the canvas, not of the drawing: as big as the picture is drawn.
+  const k = ctx.getTransform().a;
+  ctx.shadowBlur = 14 * k;
+  ctx.shadowOffsetY = 3 * k;
   if (logo) {
     const scale = Math.min(230 / logo.width, 78 / logo.height);
     ctx.drawImage(logo, x, y, logo.width * scale, logo.height * scale);
@@ -193,11 +214,13 @@ const breakLines = (ctx: Ctx, text: string, limit: number) => {
 };
 
 /** Returns the size of the big words, so the page can warn when they get too small to read. */
-export const drawThumbnail = (target: HTMLCanvasElement, { thumb, photo, logo }: ThumbPicture) => {
+/** Draws the 16:9 cover; `out` draws it that many times bigger, sharp, for an export. */
+export const drawThumbnail = (target: HTMLCanvasElement, { thumb, photo, logo }: ThumbPicture, out = 1) => {
   const { w, h } = THUMB;
-  target.width = w;
-  target.height = h;
+  target.width = Math.round(w * out);
+  target.height = Math.round(h * out);
   const ctx = target.getContext("2d", { alpha: false })!;
+  ctx.setTransform(out, 0, 0, out, 0, 0);
   ctx.imageSmoothingQuality = "high";
   const mood = MOODS[thumb.series];
   const words = thumb.words[thumb.series];
@@ -264,8 +287,8 @@ export const drawThumbnail = (target: HTMLCanvasElement, { thumb, photo, logo }:
     ctx.transform(1, 0, slant, 1, 0, 0);
     ctx.font = `700 ${size}px ${font}`;
     ctx.shadowColor = "rgba(0,0,0,0.55)";
-    ctx.shadowBlur = 26;
-    ctx.shadowOffsetY = 8;
+    ctx.shadowBlur = 26 * out;
+    ctx.shadowOffsetY = 8 * out;
     ctx.strokeStyle = mood.ink;
     ctx.lineWidth = size * 0.15;
     ctx.strokeText(line, 0, 0);
@@ -295,11 +318,12 @@ export const drawThumbnail = (target: HTMLCanvasElement, { thumb, photo, logo }:
 };
 
 /** The 9:16 cover. Everything important stays inside the 3:4 middle part. */
-export const drawTallThumbnail = (target: HTMLCanvasElement, { thumb, photo, logo }: ThumbPicture) => {
+export const drawTallThumbnail = (target: HTMLCanvasElement, { thumb, photo, logo }: ThumbPicture, out = 1) => {
   const { w, h } = TALL;
-  target.width = w;
-  target.height = h;
+  target.width = Math.round(w * out);
+  target.height = Math.round(h * out);
   const ctx = target.getContext("2d", { alpha: false })!;
+  ctx.setTransform(out, 0, 0, out, 0, 0);
   ctx.imageSmoothingQuality = "high";
   const mood = MOODS[thumb.series];
   const { big, small } = thumb.words[thumb.series];
@@ -355,8 +379,8 @@ export const drawTallThumbnail = (target: HTMLCanvasElement, { thumb, photo, log
     ctx.transform(1, 0, slant, 1, 0, 0);
     ctx.font = `700 ${size}px ${font}`;
     ctx.shadowColor = "rgba(0,0,0,0.55)";
-    ctx.shadowBlur = 34;
-    ctx.shadowOffsetY = 10;
+    ctx.shadowBlur = 34 * out;
+    ctx.shadowOffsetY = 10 * out;
     ctx.strokeStyle = mood.ink;
     ctx.lineWidth = size * 0.15;
     ctx.strokeText(line, 0, 0);

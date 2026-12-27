@@ -5309,3 +5309,65 @@ dialog.uploaddialog {
   font-size: 12px;
   color: var(--faint);
 }
+
+/* Thumbnail export rows, as in a design tool: size, format, suffix, remove */
+.thumbexport summary .icon {
+  width: 24px;
+  min-height: 24px;
+  padding: 0;
+  margin-left: auto;
+  margin-right: 8px;
+  font-size: 16px;
+}
+.exportrow {
+  display: grid;
+  grid-template-columns: 78px 78px minmax(0, 1fr) 26px;
+  align-items: center;
+  gap: 6px;
+}
+.exportrow select,
+.exportrow input {
+  width: 100%;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: var(--field);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+}
+.exportrow input:focus,
+.exportrow select:focus {
+  border-color: var(--light);
+  outline: none;
+}
+.exportrow .icon {
+  width: 26px;
+  min-height: 26px;
+  padding: 0;
+  font-size: 16px;
+}
+.exportrow small {
+  grid-column: 1 / -1;
+  margin-top: -2px;
+  font-size: 11px;
+  color: var(--faint);
+}
+.thumbsaved {
+  margin: 12px 0 0;
+  font-size: 12px;
+  color: var(--quiet);
+  overflow-wrap: anywhere;
+}
+.thumbsettings .thumbexport summary {
+  padding: 10px 0;
+}
+.thumbsettings .thumbexport > div {
+  gap: 8px;
+  padding: 0 0 12px;
+}
+.thumbsettings .thumbexport {
+  border-bottom: 0;
+  border-top: 1px solid var(--line);
+}
