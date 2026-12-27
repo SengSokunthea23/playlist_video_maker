@@ -28,14 +28,19 @@ const write = (key: string, value: unknown) => {
 export const loadSettings = (): Settings => {
   const saved = read<Settings>(SETTINGS);
   if (!saved) return DEFAULTS;
+  const copies = saved.copies ?? [];
+  // A copy of a template that is no longer there: its template is used instead.
+  const slot = copies.some((c) => c.id === saved.look?.slot) ? saved.look?.slot : undefined;
   return {
     layout: saved.layout ?? DEFAULTS.layout,
-    look: { ...DEFAULTS.look, ...saved.look },
+    look: { ...DEFAULTS.look, ...saved.look, slot },
     words: { ...DEFAULTS.words, ...saved.words },
     photo: { ...DEFAULTS.photo, ...saved.photo },
     frames: saved.frames ?? {},
     looks: saved.looks ?? {},
     texts: saved.texts ?? {},
+    copies,
+    names: saved.names ?? {},
   };
 };
 export const saveSettings = (settings: Settings) => write(SETTINGS, settings);
@@ -147,6 +152,14 @@ export const loadSongs = async (design: string): Promise<Song[] | null> => {
     }),
   );
   return songs.filter((song) => song !== null);
+};
+/** Forgets the song list and pictures of duplicated templates that were deleted. */
+export const pruneCopies = async (keep: string[]) => {
+  const keys = ((await run<IDBValidKey[]>("readonly", (s) => s.getAllKeys())) ?? []).map(String);
+  for (const key of keys) {
+    const m = /^(?:order|photo|back|panel):(copy-[\w-]+)$/.exec(key);
+    if (m && !keep.includes(m[1])) await run("readwrite", (s) => s.delete(key));
+  }
 };
 /** Forgets songs that no template lists any more: removed in an earlier visit. */
 export const pruneSongs = async () => {

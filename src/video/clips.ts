@@ -38,6 +38,7 @@ export const tracksOf = (look: Look, layout: Settings["layout"]): [TrackLayer, s
       panel: "Panel",
       photo: "Photo card",
       spectrum: "Music spectrum",
+      eyebrow: "Handwritten line",
     };
     return PLAY_TRACKS.map((id) => [id, names[id]]);
   }
@@ -51,6 +52,22 @@ export const tracksOf = (look: Look, layout: Settings["layout"]): [TrackLayer, s
           ["panel", "Song card"],
           ["spectrum", "Music spectrum"],
         ];
+  if (design === "focus" && wide)
+    return [
+      ["eyebrow", "Handwritten line"],
+      ["title", "Title"],
+      ["credit", "Small line"],
+      ["list", "Song list"],
+      ["photo", "Photo"],
+    ];
+  if (design === "glass" && wide)
+    return [
+      ["title", "Title"],
+      ["list", "Song list"],
+      ["panel", "Glass panel"],
+      ["credit", "Line at the bottom"],
+      ["photo", "Photo"],
+    ];
   if (design === "cover" || design === "sthea")
     return [
       ["panel", "Player bar"],

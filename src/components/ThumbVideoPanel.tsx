@@ -4,14 +4,20 @@ import { Group } from "./controls";
 
 type Pic = ImageBitmap | null;
 
-/** A picture of the thumbnail's own, or the video's, with buttons to choose and drop it. */
-const PictureRow = (props: {
+/** A small picture with its name, a button to choose a file, and ✕ to take it away. */
+export const FileRow = (props: {
   id: string;
   label: string;
-  own: boolean;
+  note: string;
+  /** Shown in the chip; grey when there is none. */
   picture: Pic;
+  /** Fills the chip, or fits all of it in (for a logo). */
+  fit?: "cover" | "contain";
+  button: string;
   onFile: (file: File) => void;
-  onVideo: () => void;
+  /** With it, a ✕ button; its words are what it does. */
+  remove?: string;
+  onRemove?: () => void;
 }) => (
   <div className="fillrow">
     <canvas
@@ -23,19 +29,19 @@ const PictureRow = (props: {
         const ctx = el?.getContext("2d");
         if (!ctx || !el) return;
         ctx.clearRect(0, 0, el.width, el.height);
-        if (!props.own || !props.picture) {
-          ctx.fillStyle = "#3a3a3a";
-          ctx.fillRect(0, 0, el.width, el.height);
-          return;
-        }
+        ctx.fillStyle = "#3a3a3a";
+        ctx.fillRect(0, 0, el.width, el.height);
         const p = props.picture;
-        const z = Math.max(el.width / p.width, el.height / p.height);
+        if (!p) return;
+        const fill = el.width / p.width,
+          all = el.height / p.height;
+        const z = props.fit === "contain" ? Math.min(fill, all) : Math.max(fill, all);
         ctx.drawImage(p, (el.width - p.width * z) / 2, (el.height - p.height * z) / 2, p.width * z, p.height * z);
       }}
     />
     <span>
       {props.label}
-      <small>{props.own ? "Thumbnail only" : "As in the video"}</small>
+      <small>{props.note}</small>
     </span>
     <label className="button">
       <input
@@ -48,20 +54,41 @@ const PictureRow = (props: {
           event.target.value = "";
         }}
       />
-      {props.own ? "Replace" : "Own"}
+      {props.button}
     </label>
-    {props.own && (
+    {props.onRemove && (
       <button
         type="button"
         className="icon"
-        aria-label={`${props.label}: as in the video`}
-        title="As in the video"
-        onClick={props.onVideo}
+        aria-label={`${props.label}: ${props.remove}`}
+        title={props.remove}
+        onClick={props.onRemove}
       >
         ✕
       </button>
     )}
   </div>
+);
+
+/** A picture of the thumbnail's own, or the video's, with buttons to choose and drop it. */
+const PictureRow = (props: {
+  id: string;
+  label: string;
+  own: boolean;
+  picture: Pic;
+  onFile: (file: File) => void;
+  onVideo: () => void;
+}) => (
+  <FileRow
+    id={props.id}
+    label={props.label}
+    note={props.own ? "Thumbnail only" : "As in the video"}
+    picture={props.own ? props.picture : null}
+    button={props.own ? "Replace" : "Own"}
+    onFile={props.onFile}
+    remove="As in the video"
+    onRemove={props.own ? props.onVideo : undefined}
+  />
 );
 
 export const newText = (n: number): ThumbText => ({

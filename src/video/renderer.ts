@@ -1,8 +1,8 @@
-import { drawElements } from "./elements";
+import { DESIGN_SCALE, drawElements, elementsMotion, fillShape } from "./elements";
 import { drawGlow } from "./glow";
 import { type Clip, clipFor } from "./clips";
 import { BANDS, FPS, clock } from "./audio";
-import { MOTION, type Theme, isCardRow, themeOf } from "./themes";
+import { MOTION, type Theme, isCardRow, themeOf, elementsOf } from "./themes";
 import type { Look, Settings, Song } from "../types";
 import { drawPosterEqualiser, drawPosterStatic, posterSpectrum } from "./templates/PosterList";
 import {
@@ -14,6 +14,8 @@ import {
   drawCardStatic,
 } from "./templates/PlayerCard";
 import { CoverFlow } from "./templates/CoverFlow";
+import { drawFocusBackground, drawFocusLive, drawFocusStatic } from "./templates/FocusList";
+import { drawGlassBackground, drawGlassLive, drawGlassStatic } from "./templates/GlassList";
 import {
   PLAY_SPECTRUM,
   PLAY_TALL_SPECTRUM,
@@ -114,20 +116,56 @@ export class Renderer {
     return out;
   }
 
+  private behind: { key: unknown[]; image: HTMLCanvasElement } | null = null;
+  /** The elements set behind the words, drawn once into a picture of the canvas's size. */
+  private behindLayer(scene: Scene, settings: Settings, width: number, height: number, t: number, total: number) {
+    const elements = elementsOf(settings.look).filter(
+      (e) => e.behind && e.layout === settings.layout && e.id !== settings.look.motionMask?.id,
+    );
+    if (!elements.length) return null;
+    // Drawn again only while a clip moves one of them.
+    const moving = elementsMotion(elements, t, total);
+    const key = [elements, scene.pictures, width, height, settings.look.khmerFont, this.scale, moving];
+    if (this.behind && key.every((v, i) => v === this.behind!.key[i]) && this.behind.key.length === key.length)
+      return this.behind.image;
+    const image = document.createElement("canvas");
+    image.width = width;
+    image.height = height;
+    drawElements(
+      image.getContext("2d")!,
+      elements,
+      settings.layout,
+      scene.pictures,
+      this.scale,
+      family(settings.look.khmerFont),
+      true,
+      t,
+      total,
+    );
+    this.behind = { key, image };
+    return image;
+  }
+
   /** One frame of the video: the template, then the elements you drew, on top of everything. */
   draw(whole: Scene, frame: number) {
     this.drawScene(whole, frame);
     const { index } = songAt(whole.songs, frame);
     const settings = this.resolve(whole.settings, whole.songs[index]);
-    if (!settings.look.elements?.length) return;
+    // A shape used as the lights' mask is not drawn, as a mask in a design tool.
+    const elements = elementsOf(settings.look).filter((e) => e.id !== settings.look.motionMask?.id);
+    if (!elements.some((e) => !e.behind)) return;
     const ctx = this.canvas.getContext("2d", { alpha: false })!;
+    const total = whole.songs.reduce((sum, s) => sum + s.frames, 0) / FPS;
     drawElements(
       ctx,
-      settings.look.elements,
+      elements,
       settings.layout,
       whole.pictures,
       this.scale,
       family(settings.look.khmerFont),
+      false,
+      frame / FPS,
+      total,
     );
   }
 
@@ -159,6 +197,8 @@ export class Renderer {
     // The player card template is 16:9 only; a 9:16 video keeps the classic layout.
     const card = settings.look.design === "card" && settings.layout === "landscape";
     const poster = settings.look.design === "poster" && settings.layout === "landscape";
+    const focus = settings.look.design === "focus" && settings.layout === "landscape";
+    const glassy = settings.look.design === "glass" && settings.layout === "landscape";
     // Play Card has its own 9:16 layout: one song card.
     const play = settings.look.design === "play" && settings.layout === "landscape";
     const playTall = settings.look.design === "play" && settings.layout === "portrait";
@@ -192,6 +232,12 @@ export class Renderer {
       if (play) drawPlayBackground(ctx, soft);
       else if (album) drawAlbumBackground(ctx, soft);
       else drawPlayTallBackground(ctx, soft);
+    } else if (focus) {
+      ctx.setTransform(this.scale, 0, 0, this.scale, 0, 0);
+      drawFocusBackground(ctx, scene, index, clip);
+    } else if (glassy) {
+      ctx.setTransform(this.scale, 0, 0, this.scale, 0, 0);
+      drawGlassBackground(ctx, scene, index, clip);
     } else if (card) {
       ctx.setTransform(this.scale, 0, 0, this.scale, 0, 0);
       drawCardBackground(ctx, this.photoLayer(scene, w, h, index).soft, w, h);
@@ -199,7 +245,14 @@ export class Renderer {
       ctx.drawImage(this.photoLayer(scene, w, h, index).image, 0, 0);
     }
     ctx.setTransform(this.scale, 0, 0, this.scale, 0, 0);
-    if (settings.look.dust) this.dust(ctx, w, h, t, 1, settings.look, theme);
+    // Elements set behind the words: over the background, kept as one picture while they stay the same.
+    const behind = this.behindLayer(scene, settings, width, height, t, total);
+    if (behind) {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.drawImage(behind, 0, 0);
+      ctx.setTransform(this.scale, 0, 0, this.scale, 0, 0);
+    }
+    if (settings.look.dust) this.maskedDust(ctx, settings, w, h, t, theme);
 
     // The overlay is drawn again while a layer with a clip on the timeline moves.
     const key = [
@@ -239,6 +292,8 @@ export class Renderer {
         const { soft } = this.photoLayer(scene, w, h, index);
         clip(paint, "panel", whole_, () => drawPlayTallStatic(paint, { scene, index, change, soft, theme }));
       } else if (poster) drawPosterStatic(paint, { scene, index, change, theme, w, h, clip });
+      else if (focus) drawFocusStatic(paint, { scene, index, change, clip });
+      else if (glassy) drawGlassStatic(paint, { scene, index, change, clip });
       else this.panel(paint, scene, place, theme, index, change, w, h, clip);
       this.overlay = { key, image };
     }
@@ -334,6 +389,14 @@ export class Renderer {
         ctx.scale(scale, scale);
         this.spectrum(ctx, levels, { x: 0, width: width / scale, mid: 0 }, theme, settings);
         ctx.restore();
+      }
+      return;
+    }
+    if (focus || glassy) {
+      if (songs.length) {
+        const progress = (frame - from) / songs[index].frames;
+        const live = focus ? drawFocusLive : drawGlassLive;
+        clip(ctx, "list", whole_, () => live(ctx, { scene, index, change, t, progress }));
       }
       return;
     }
@@ -785,6 +848,41 @@ export class Renderer {
    * Floating lights, in the style, amount, size, speed, colour and direction of the look.
    * `lightsOnly`: the few behind the glass panel of the classic layout.
    */
+  private dustCanvas: HTMLCanvasElement | null = null;
+  /**
+   * The floating lights, kept inside or outside the shape chosen as their mask, if there is one:
+   * drawn on a canvas of their own, then cut by the shape with an edge as soft as the mask says.
+   */
+  private maskedDust(ctx: Ctx, settings: Settings, w: number, h: number, t: number, theme: Theme) {
+    const mask = settings.look.motionMask;
+    const shape = mask && elementsOf(settings.look).find((e) => e.id === mask.id && e.layout === settings.layout);
+    if (!mask || !shape) {
+      this.dust(ctx, w, h, t, 1, settings.look, theme);
+      return;
+    }
+    const off = (this.dustCanvas ??= document.createElement("canvas"));
+    if (off.width !== this.canvas.width || off.height !== this.canvas.height) {
+      off.width = this.canvas.width;
+      off.height = this.canvas.height;
+    }
+    const g = off.getContext("2d")!;
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, off.width, off.height);
+    g.setTransform(this.scale, 0, 0, this.scale, 0, 0);
+    this.dust(g, w, h, t, 1, settings.look, theme);
+    g.globalAlpha = 1;
+    g.globalCompositeOperation = mask.mode === "inside" ? "destination-in" : "destination-out";
+    g.filter = mask.soft > 0 ? `blur(${mask.soft * DESIGN_SCALE * this.scale}px)` : "none";
+    fillShape(g, shape, this.scale);
+    g.filter = "none";
+    g.globalCompositeOperation = "source-over";
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 1;
+    ctx.drawImage(off, 0, 0);
+    ctx.restore();
+  }
+
   private dust(
     ctx: Ctx,
     w: number,

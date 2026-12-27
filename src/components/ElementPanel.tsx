@@ -1,6 +1,7 @@
-import type { DesignElement } from "../types";
+import type { DesignElement, Gradient } from "../types";
+import { GradientEditor } from "./GradientEditor";
 import { EffectsPanel } from "./EffectsPanel";
-import { Group, HexInput, NumberField } from "./controls";
+import { Group, HexInput, NumberField, Options } from "./controls";
 
 const KIND_NAMES: Record<DesignElement["kind"], string> = {
   rect: "Rectangle",
@@ -11,6 +12,16 @@ const KIND_NAMES: Record<DesignElement["kind"], string> = {
   text: "Text",
   image: "Image",
 };
+
+/** A gradient to start from: the fill colour, clear on the left to full on the right. */
+const firstGradient = (colour: string): Gradient => ({
+  type: "linear",
+  angle: 0,
+  stops: [
+    { at: 0, color: colour, opacity: 0 },
+    { at: 1, color: colour, opacity: 1 },
+  ],
+});
 
 /** A colour with its opacity, as a design tool's fill and stroke rows. */
 const Paint = ({
@@ -152,6 +163,28 @@ export const ElementPanel = ({
         </div>
       </Group>
 
+      <Group title="Appearance">
+        <label className="bp-toggle" title="Over the background, under the template's words and song list">
+          <span>Behind the words</span>
+          <input
+            type="checkbox"
+            role="switch"
+            checked={!!e.behind}
+            onChange={(event) => onChange({ behind: event.target.checked || undefined })}
+          />
+        </label>
+        <NumberField
+          id="el-opacity"
+          label="Opacity"
+          icon="◐"
+          unit="%"
+          min={0}
+          max={100}
+          value={Math.round(e.opacity * 100)}
+          onChange={(v) => onChange({ opacity: Math.min(1, Math.max(0, v / 100)) })}
+        />
+      </Group>
+
       {e.kind === "text" && (
         <Group title="Text">
           <label className="field" htmlFor="el-text">
@@ -208,7 +241,50 @@ export const ElementPanel = ({
         </Group>
       )}
 
-      {(shape || e.kind === "text") && e.kind !== "line" && (
+      {shape && e.kind !== "line" && (
+        <Group title="Fill">
+          <Options
+            name="el-fill-kind"
+            label="Fill"
+            value={e.gradient ? "gradient" : "solid"}
+            options={[
+              ["solid", "Solid"],
+              ["gradient", "Gradient"],
+            ]}
+            onChange={(kind) =>
+              onChange({
+                gradient: kind === "gradient" ? (e.gradient ?? firstGradient(e.fill)) : undefined,
+              })
+            }
+          />
+          {e.gradient ? (
+            <>
+              <GradientEditor id="el-gradient" value={e.gradient} onChange={(gradient) => onChange({ gradient })} />
+              <NumberField
+                id="el-fill-opacity"
+                label="Fill opacity"
+                icon="◐"
+                unit="%"
+                min={0}
+                max={100}
+                value={Math.round(e.fillOpacity * 100)}
+                onChange={(v) => onChange({ fillOpacity: Math.min(1, Math.max(0, v / 100)) })}
+              />
+            </>
+          ) : (
+            <Paint
+              id="el-fill"
+              label="Fill"
+              colour={e.fill}
+              opacity={e.fillOpacity}
+              onColour={(fill) => onChange({ fill })}
+              onOpacity={(fillOpacity) => onChange({ fillOpacity })}
+            />
+          )}
+        </Group>
+      )}
+
+      {e.kind === "text" && (
         <Group title="Fill">
           <Paint
             id="el-fill"
@@ -244,16 +320,6 @@ export const ElementPanel = ({
       </Group>
 
       <Group title="Layer">
-        <NumberField
-          id="el-opacity"
-          label="Opacity"
-          icon="◐"
-          unit="%"
-          min={0}
-          max={100}
-          value={Math.round(e.opacity * 100)}
-          onChange={(v) => onChange({ opacity: Math.min(1, Math.max(0, v / 100)) })}
-        />
         <div className="el-actions">
           <button type="button" disabled={index >= count - 1} onClick={() => onOrder(1)}>
             Bring forward

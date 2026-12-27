@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { Song } from "../types";
 import { FPS, analyse, clock } from "../video/audio";
-import { kindOf, readTags } from "../utils/tags";
+import { readTags } from "../utils/tags";
+import { isVideo, songName, soundOf } from "../utils/videoSound";
 
 /** A song waiting in the list: being read, ready to add, or not usable. */
 type Item = {
@@ -13,21 +14,26 @@ type Item = {
   title: string;
   artist?: string;
   state: "reading" | "ready" | "failed";
+  /** Made from an MP4 video: only its sound is kept, as M4A. */
+  video?: boolean;
+  /** What is being done to it while it is read. */
+  step?: string;
   problem?: string;
   read?: { frames: number; levels: Uint8Array };
 };
 
 const titleFrom = (name: string) => name.replace(/\.[^.]+$/, "").replace(/^\d+[\s._-]+/, "") || name;
-/** Only MP3 and M4A, by name or by kind. */
+/** MP3 and M4A songs, and MP4 videos for their sound; by name or by kind. */
 const allowed = (file: File) =>
+  isVideo(file) ||
   /\.(mp3|m4a)$/i.test(file.name) ||
   ["audio/mpeg", "audio/mp3", "audio/mp4", "audio/x-m4a", "audio/m4a"].includes(file.type);
 const sizeText = (bytes: number) =>
   bytes >= 1e6 ? `${(bytes / 1e6).toFixed(2)} MB` : `${Math.max(1, Math.round(bytes / 1e3))} KB`;
 
 /**
- * A place to bring songs in, MP3 and M4A only: drop files, choose them, or paste a link to a
- * file. Each one is read first: its name and artist from the tags in it, its length and size.
+ * A place to bring songs in, MP3 and M4A, or MP4 videos whose sound is kept as M4A: drop files or
+ * choose them. Each one is read first: its name and artist from the tags in it, its length and size.
  * You can rename or drop any of them, then add them all to the playlist of this template.
  */
 export const UploadDialog = ({
@@ -42,8 +48,6 @@ export const UploadDialog = ({
 }) => {
   const dialog = useRef<HTMLDialogElement>(null);
   const [items, setItems] = useState<Item[]>([]);
-  const [link, setLink] = useState("");
-  const [fetching, setFetching] = useState(false);
   const [problem, setProblem] = useState("");
   const [over, setOver] = useState(false);
   const [withArtist, setWithArtist] = useState(false);
@@ -57,21 +61,43 @@ export const UploadDialog = ({
     setItems((list) => list.map((item) => (item.key === key ? { ...item, ...part } : item)));
 
   /** Reads one file: its kind and tags, then its sound, one file at a time so the page stays quick. */
-  const take = (file: Blob, name: string) => {
+  const take = (given: Blob, givenName: string) => {
     const key = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+    const video = isVideo({ name: givenName, type: given.type });
     setItems((list) => [
       ...list,
-      { key, file, name, size: file.size, kind: null, title: titleFrom(name), state: "reading" },
+      {
+        key,
+        file: given,
+        name: givenName,
+        size: given.size,
+        kind: null,
+        title: titleFrom(givenName),
+        state: "reading",
+        video,
+        step: video ? "Taking the sound out of the video…" : undefined,
+      },
     ]);
     queue.current = queue.current.then(async () => {
+      let file = given;
       try {
-        const tags = await readTags(file);
+        // A video: its name and artist come from the video, then only its sound is kept, as M4A.
+        const tags = await readTags(given);
+        if (video) {
+          try {
+            file = await soundOf(given);
+          } catch (error) {
+            patch(key, { state: "failed", step: undefined, problem: (error as Error).message });
+            return;
+          }
+          patch(key, { file, name: songName(givenName), size: file.size, step: undefined });
+        }
         if (!tags.kind) {
-          patch(key, { state: "failed", problem: "Not an MP3 or M4A file" });
+          patch(key, { state: "failed", problem: "Not an MP3, M4A or MP4 file" });
           return;
         }
         patch(key, {
-          kind: tags.kind,
+          kind: video ? "m4a" : tags.kind,
           artist: tags.artist,
           ...(tags.title ? { title: tags.title } : {}),
         });
@@ -90,45 +116,7 @@ export const UploadDialog = ({
       .filter(allowed)
       .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
       .forEach((file) => take(file, file.name));
-    setProblem(wrong.length ? `Only MP3 and M4A: left out ${wrong.map((f) => f.name).join(", ")}` : "");
-  };
-
-  /** A file from a link: it must be the song file itself, and the site must let pages read it. */
-  const fetchLink = async () => {
-    const url = link.trim();
-    if (!url) return;
-    let parsed: URL;
-    try {
-      parsed = new URL(url);
-    } catch {
-      setProblem("That is not a link. It should start with https://");
-      return;
-    }
-    if (/(^|\.)(youtube\.com|youtu\.be|tiktok\.com|facebook\.com|spotify\.com)$/i.test(parsed.hostname)) {
-      setProblem("Links to video or music sites cannot be used. Use a link to an MP3 or M4A file you may use.");
-      return;
-    }
-    setFetching(true);
-    setProblem("");
-    try {
-      const response = await fetch(url);
-      if (!response.ok) throw new Error(`The site answered ${response.status}`);
-      const blob = await response.blob();
-      const kind = kindOf(new Uint8Array(await blob.slice(0, 12).arrayBuffer()));
-      if (!kind) throw new Error("The link is not an MP3 or M4A file");
-      const fromUrl = decodeURIComponent(parsed.pathname.split("/").pop() || "song");
-      const name = /\.(mp3|m4a)$/i.test(fromUrl) ? fromUrl : `${fromUrl}.${kind}`;
-      take(blob, name);
-      setLink("");
-    } catch (error) {
-      setProblem(
-        error instanceof TypeError
-          ? "That site does not let other pages read its files. Download the file, then drop it here."
-          : (error as Error).message,
-      );
-    } finally {
-      setFetching(false);
-    }
+    setProblem(wrong.length ? `Only MP3, M4A and MP4: left out ${wrong.map((f) => f.name).join(", ")}` : "");
   };
 
   const ready = items.filter((item) => item.state === "ready");
@@ -151,34 +139,9 @@ export const UploadDialog = ({
   return (
     <dialog ref={dialog} className="uploaddialog" aria-labelledby="upload-title" onClose={onClose}>
       <h2 id="upload-title">Upload songs</h2>
-      <p className="hint small up-lead">MP3 and M4A only. Use songs you own or have the right to use.</p>
-
-      <form
-        className="up-link"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void fetchLink();
-        }}
-      >
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" />
-        </svg>
-        <input
-          aria-label="Link to an MP3 or M4A file"
-          placeholder="Paste a link to an .mp3 or .m4a file"
-          value={link}
-          spellCheck={false}
-          onChange={(event) => setLink(event.target.value)}
-        />
-        {link && (
-          <button type="button" className="up-clear" aria-label="Clear the link" onClick={() => setLink("")}>
-            ✕
-          </button>
-        )}
-        <button type="submit" className="main" disabled={!link.trim() || fetching}>
-          {fetching ? "Getting…" : "Add link"}
-        </button>
-      </form>
+      <p className="hint small up-lead">
+        MP3 and M4A, or MP4 videos: only their sound is kept, as M4A. Use songs you own or have the right to use.
+      </p>
 
       <label
         className={`up-drop${over ? " over" : ""}`}
@@ -198,7 +161,7 @@ export const UploadDialog = ({
         <input
           id="upload-files"
           type="file"
-          accept=".mp3,.m4a,audio/mpeg,audio/mp4,audio/x-m4a"
+          accept=".mp3,.m4a,.mp4,audio/mpeg,audio/mp4,audio/x-m4a,video/mp4"
           multiple
           onChange={(event) => {
             if (event.target.files) takeFiles(event.target.files);
@@ -208,7 +171,7 @@ export const UploadDialog = ({
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path d="M12 16V4M7 9l5-5 5 5M5 15v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3" />
         </svg>
-        <strong>Drop MP3 or M4A files here</strong>
+        <strong>Drop MP3, M4A or MP4 files here</strong>
         <span>
           or <u>choose files</u> · several at once
         </span>
@@ -241,7 +204,10 @@ export const UploadDialog = ({
                   onChange={(event) => patch(item.key, { title: event.target.value })}
                 />
                 <small>
-                  {item.state === "failed" ? item.problem : item.artist ? `${item.artist} · ${item.name}` : item.name}
+                  {item.state === "failed"
+                    ? item.problem
+                    : (item.step ??
+                      [item.artist, item.name, item.video ? "from a video" : ""].filter(Boolean).join(" · "))}
                 </small>
               </span>
               <span role="cell">

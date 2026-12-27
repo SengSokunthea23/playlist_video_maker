@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { Song, TrackLayer } from "../types";
+import type { Song, TrackId } from "../types";
 import { BANDS, FPS, clock } from "../video/audio";
 
 /** One layer's track: its clip, in seconds of the whole video, and how long it takes to come in and go out. */
 export type Track = {
-  id: TrackLayer;
+  id: TrackId;
   name: string;
   colour: string;
   start: number;
@@ -26,10 +26,10 @@ type Props = {
   lead?: React.ReactNode;
   tracks?: Track[];
   picked?: string | null;
-  onPick?: (id: TrackLayer) => void;
+  onPick?: (id: TrackId) => void;
   /** A clip moved or trimmed, in seconds. */
-  onClip?: (id: TrackLayer, start: number, end: number) => void;
-  onToggle?: (id: TrackLayer) => void;
+  onClip?: (id: TrackId, start: number, end: number) => void;
+  onToggle?: (id: TrackId) => void;
   /** Cuts the song under the playhead in two there. */
   onCut?: () => void;
   /** Undo and redo of the song list, and whether there is anything to undo or redo. */
@@ -359,8 +359,8 @@ export const Timeline = ({
   /** Clips snap to the songs and the playhead while the magnet is on. */
   const [magnet, setMagnet] = useState(true);
   /** Locked tracks: their clips stay where they are. */
-  const [locked, setLocked] = useState<Set<TrackLayer>>(new Set());
-  const toggleLock = (id: TrackLayer) =>
+  const [locked, setLocked] = useState<Set<TrackId>>(new Set());
+  const toggleLock = (id: TrackId) =>
     setLocked((set) => {
       const next = new Set(set);
       if (next.has(id)) next.delete(id);
@@ -373,7 +373,7 @@ export const Timeline = ({
   const lane = useRef<HTMLDivElement>(null);
   const dragging = useRef(false);
   const clipDrag = useRef<{
-    id: TrackLayer;
+    id: TrackId;
     mode: "move" | "start" | "end";
     x: number;
     start: number;
@@ -523,7 +523,9 @@ export const Timeline = ({
     <div className="tl">
       <div className="tl-bar">
         {lead}
-        {tracks.length > 0 && <span className="tl-hint">Drag a clip to move it, or its ends to trim it</span>}
+        {tracks.length > 0 && songs.length > 0 && (
+          <span className="tl-hint">Drag a clip to move it, or its ends to trim it</span>
+        )}
         {onUndo && (
           <div className="tl-history" role="group" aria-label="Undo and redo">
             <button type="button" title="Undo (Ctrl + Z)" aria-label="Undo" disabled={!canUndo} onClick={onUndo}>
@@ -680,213 +682,230 @@ export const Timeline = ({
             </div>
           </div>
 
-          {tracks.map((t, i) => {
-            const span = Math.max(0.001, t.end - t.start);
-            return (
-              <div
-                key={t.id}
-                className={`tl-row${t.hidden ? " off" : ""}${picked === t.id ? " picked" : ""}${locked.has(t.id) ? " locked" : ""}`}
-              >
-                <div className="tl-label">
-                  <button type="button" className="tl-name" onClick={() => onPick?.(t.id)}>
-                    <i style={{ background: t.colour }} />
-                    <b>V{tracks.length - i}</b>
-                    <span>{t.name}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={`icon tl-lock${locked.has(t.id) ? " on" : ""}`}
-                    aria-label={locked.has(t.id) ? `Unlock ${t.name}` : `Lock ${t.name}`}
-                    aria-pressed={locked.has(t.id)}
-                    title={locked.has(t.id) ? "Locked: its clip cannot be moved" : "Lock the clip in place"}
-                    onClick={() => toggleLock(t.id)}
-                  >
-                    <svg
-                      viewBox="0 0 24 24"
-                      width="13"
-                      height="13"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.7"
-                      aria-hidden="true"
-                    >
-                      <rect x="5" y="11" width="14" height="9" rx="2" />
-                      <path d={locked.has(t.id) ? "M8 11V8a4 4 0 0 1 8 0v3" : "M8 11V8a4 4 0 0 1 7.5-2"} />
-                    </svg>
-                  </button>
-                  {onToggle && (
+          {songs.length === 0 && (
+            <p className="tl-empty">
+              No songs yet. Add songs in the Songs tab, and the layers show here with the length of the video.
+            </p>
+          )}
+          {songs.length > 0 &&
+            tracks.map((t, i) => {
+              const span = Math.max(0.001, t.end - t.start);
+              return (
+                <div
+                  key={t.id}
+                  className={`tl-row${t.hidden ? " off" : ""}${picked === t.id ? " picked" : ""}${locked.has(t.id) ? " locked" : ""}`}
+                >
+                  <div className="tl-label">
+                    <button type="button" className="tl-name" onClick={() => onPick?.(t.id)}>
+                      <i style={{ background: t.colour }} />
+                      <b>V{tracks.length - i}</b>
+                      <span>{t.name}</span>
+                    </button>
                     <button
                       type="button"
-                      className="icon tl-eye"
-                      aria-label={t.hidden ? `Show ${t.name}` : `Hide ${t.name}`}
-                      aria-pressed={t.hidden}
-                      onClick={() => onToggle(t.id)}
+                      className={`icon tl-lock${locked.has(t.id) ? " on" : ""}`}
+                      aria-label={locked.has(t.id) ? `Unlock ${t.name}` : `Lock ${t.name}`}
+                      aria-pressed={locked.has(t.id)}
+                      title={locked.has(t.id) ? "Locked: its clip cannot be moved" : "Lock the clip in place"}
+                      onClick={() => toggleLock(t.id)}
                     >
                       <svg
                         viewBox="0 0 24 24"
-                        width="14"
-                        height="14"
+                        width="13"
+                        height="13"
                         fill="none"
                         stroke="currentColor"
-                        strokeWidth="1.6"
+                        strokeWidth="1.7"
                         aria-hidden="true"
                       >
-                        {t.hidden ? (
-                          <path d="M3 9.5c2 2.5 5 4 9 4s7-1.5 9-4M6.5 12.5 5 15M12 13.5V16.5M17.5 12.5 19 15" />
-                        ) : (
-                          <>
-                            <path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6z" />
-                            <circle cx="12" cy="12" r="2.6" />
-                          </>
-                        )}
+                        <rect x="5" y="11" width="14" height="9" rx="2" />
+                        <path d={locked.has(t.id) ? "M8 11V8a4 4 0 0 1 8 0v3" : "M8 11V8a4 4 0 0 1 7.5-2"} />
                       </svg>
                     </button>
-                  )}
-                </div>
-                <div className="tl-lane" {...scrub}>
-                  <div
-                    className="tl-clip"
-                    role="button"
-                    tabIndex={0}
-                    aria-label={`${t.name}: ${clock(t.start)} to ${clock(t.end)}. Arrow keys move it.`}
-                    title={`${t.name} · ${clock(t.start)} – ${clock(t.end)}`}
-                    style={{ left: pct(xOf(t.start)), width: pct(xOf(t.end) - xOf(t.start)), background: t.colour }}
-                    onPointerDown={(event) => {
-                      if (event.button !== 0) return;
-                      event.stopPropagation();
-                      try {
-                        event.currentTarget.setPointerCapture(event.pointerId);
-                      } catch {
-                        // A pointer the browser no longer tracks cannot be captured.
-                      }
-                      const r = event.currentTarget.getBoundingClientRect();
-                      const mode =
-                        event.clientX - r.left < EDGE ? "start" : r.right - event.clientX < EDGE ? "end" : "move";
-                      clipDrag.current = { id: t.id, mode, x: event.clientX, start: t.start, end: t.end, moved: false };
-                    }}
-                    onPointerMove={(event) => {
-                      const d = clipDrag.current;
-                      if (!d || d.id !== t.id || locked.has(t.id)) return;
-                      const dx = event.clientX - d.x;
-                      if (!d.moved && Math.abs(dx) < 3) return;
-                      d.moved = true;
-                      // Moved along the tracks, then back to seconds: short songs are drawn wider.
-                      const dxF = dx / laneRect().width;
-                      const shift = (v: number) => secOf(Math.min(1, Math.max(0, xOf(v) + dxF)));
-                      const len = d.end - d.start;
-                      let start = d.start;
-                      let end = d.end;
-                      if (d.mode === "move") {
-                        start = Math.min(seconds - len, Math.max(0, shift(d.start)));
-                        // Snaps by whichever end is nearer a mark.
-                        const s = snap(start);
-                        const e = snap(start + len);
-                        start = Math.abs(s - start) <= Math.abs(e - (start + len)) ? s : e - len;
-                        start = Math.min(seconds - len, Math.max(0, start));
-                        end = start + len;
-                      } else if (d.mode === "start") {
-                        start = Math.min(d.end - 0.5, Math.max(0, snap(shift(d.start))));
-                      } else {
-                        end = Math.max(d.start + 0.5, Math.min(seconds, snap(shift(d.end))));
-                      }
-                      onClip?.(t.id, Math.round(start * 100) / 100, Math.round(end * 100) / 100);
-                      edgeScroll(event.clientX);
-                    }}
-                    onPointerUp={() => {
-                      const d = clipDrag.current;
-                      clipDrag.current = null;
-                      if (d && !d.moved) onPick?.(t.id);
-                    }}
-                    onPointerCancel={() => (clipDrag.current = null)}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter" || event.key === " ") {
-                        event.preventDefault();
-                        onPick?.(t.id);
-                        return;
-                      }
-                      if ((event.key !== "ArrowLeft" && event.key !== "ArrowRight") || locked.has(t.id)) return;
-                      event.preventDefault();
-                      const by = (event.shiftKey ? 1 : 0.1) * (event.key === "ArrowLeft" ? -1 : 1);
-                      const start = Math.min(seconds - span, Math.max(0, t.start + by));
-                      onClip?.(t.id, Math.round(start * 100) / 100, Math.round((start + span) * 100) / 100);
-                    }}
-                  >
-                    {t.fadeIn > 0 && <i className="fade in" style={{ width: pct(Math.min(0.5, t.fadeIn / span)) }} />}
-                    {t.fadeOut > 0 && (
-                      <i className="fade out" style={{ width: pct(Math.min(0.5, t.fadeOut / span)) }} />
+                    {onToggle && (
+                      <button
+                        type="button"
+                        className="icon tl-eye"
+                        aria-label={t.hidden ? `Show ${t.name}` : `Hide ${t.name}`}
+                        aria-pressed={t.hidden}
+                        onClick={() => onToggle(t.id)}
+                      >
+                        <svg
+                          viewBox="0 0 24 24"
+                          width="14"
+                          height="14"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1.6"
+                          aria-hidden="true"
+                        >
+                          {t.hidden ? (
+                            <path d="M3 9.5c2 2.5 5 4 9 4s7-1.5 9-4M6.5 12.5 5 15M12 13.5V16.5M17.5 12.5 19 15" />
+                          ) : (
+                            <>
+                              <path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6z" />
+                              <circle cx="12" cy="12" r="2.6" />
+                            </>
+                          )}
+                        </svg>
+                      </button>
                     )}
-                    <span>{t.name}</span>
+                  </div>
+                  <div className="tl-lane" {...scrub}>
+                    <div
+                      className="tl-clip"
+                      role="button"
+                      tabIndex={0}
+                      aria-label={`${t.name}: ${clock(t.start)} to ${clock(t.end)}. Arrow keys move it.`}
+                      title={`${t.name} · ${clock(t.start)} – ${clock(t.end)}`}
+                      style={{ left: pct(xOf(t.start)), width: pct(xOf(t.end) - xOf(t.start)), background: t.colour }}
+                      onPointerDown={(event) => {
+                        if (event.button !== 0) return;
+                        event.stopPropagation();
+                        try {
+                          event.currentTarget.setPointerCapture(event.pointerId);
+                        } catch {
+                          // A pointer the browser no longer tracks cannot be captured.
+                        }
+                        const r = event.currentTarget.getBoundingClientRect();
+                        const mode =
+                          event.clientX - r.left < EDGE ? "start" : r.right - event.clientX < EDGE ? "end" : "move";
+                        clipDrag.current = {
+                          id: t.id,
+                          mode,
+                          x: event.clientX,
+                          start: t.start,
+                          end: t.end,
+                          moved: false,
+                        };
+                      }}
+                      onPointerMove={(event) => {
+                        const d = clipDrag.current;
+                        if (!d || d.id !== t.id || locked.has(t.id)) return;
+                        const dx = event.clientX - d.x;
+                        if (!d.moved && Math.abs(dx) < 3) return;
+                        d.moved = true;
+                        // Moved along the tracks, then back to seconds: short songs are drawn wider.
+                        const dxF = dx / laneRect().width;
+                        const shift = (v: number) => secOf(Math.min(1, Math.max(0, xOf(v) + dxF)));
+                        const len = d.end - d.start;
+                        let start = d.start;
+                        let end = d.end;
+                        if (d.mode === "move") {
+                          start = Math.min(seconds - len, Math.max(0, shift(d.start)));
+                          // Snaps by whichever end is nearer a mark.
+                          const s = snap(start);
+                          const e = snap(start + len);
+                          start = Math.abs(s - start) <= Math.abs(e - (start + len)) ? s : e - len;
+                          start = Math.min(seconds - len, Math.max(0, start));
+                          end = start + len;
+                        } else if (d.mode === "start") {
+                          start = Math.min(d.end - 0.5, Math.max(0, snap(shift(d.start))));
+                        } else {
+                          end = Math.max(d.start + 0.5, Math.min(seconds, snap(shift(d.end))));
+                        }
+                        onClip?.(t.id, Math.round(start * 100) / 100, Math.round(end * 100) / 100);
+                        edgeScroll(event.clientX);
+                      }}
+                      onPointerUp={() => {
+                        const d = clipDrag.current;
+                        clipDrag.current = null;
+                        if (d && !d.moved) onPick?.(t.id);
+                      }}
+                      onPointerCancel={() => (clipDrag.current = null)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" || event.key === " ") {
+                          event.preventDefault();
+                          onPick?.(t.id);
+                          return;
+                        }
+                        if ((event.key !== "ArrowLeft" && event.key !== "ArrowRight") || locked.has(t.id)) return;
+                        event.preventDefault();
+                        const by = (event.shiftKey ? 1 : 0.1) * (event.key === "ArrowLeft" ? -1 : 1);
+                        const start = Math.min(seconds - span, Math.max(0, t.start + by));
+                        onClip?.(t.id, Math.round(start * 100) / 100, Math.round((start + span) * 100) / 100);
+                      }}
+                    >
+                      {t.fadeIn > 0 && <i className="fade in" style={{ width: pct(Math.min(0.5, t.fadeIn / span)) }} />}
+                      {t.fadeOut > 0 && (
+                        <i className="fade out" style={{ width: pct(Math.min(0.5, t.fadeOut / span)) }} />
+                      )}
+                      <span>{t.name}</span>
+                    </div>
                   </div>
                 </div>
-              </div>
-            );
-          })}
+              );
+            })}
 
-          <div className="tl-row tl-audio">
-            <div className="tl-label">
-              <span className="tl-name">
-                <i className="audio" />
-                <b>A1</b>
-                <span>Songs</span>
-              </span>
-            </div>
-            <div
-              className="tl-lane"
-              {...scrub}
-              onPointerDown={(event) => {
-                scrub.onPointerDown(event);
-                if (event.button !== 0 || !songs.length || !onSelect) return;
-                // Picks the song under the pointer, as clicking a clip does in a video editor.
-                const at = frameAt(event.clientX);
-                let from = 0;
-                const hit = songs.find((s) => (from += s.frames) > at) ?? songs[songs.length - 1];
-                onSelect(hit.id);
-              }}
-              title={onRename ? "Click a song to pick it; double-click to name it" : undefined}
-              onDoubleClick={(event) => {
-                if (!onRename || !songs.length) return;
-                // The song under the pointer: the lane holds the pointer while it is pressed.
-                const at = frameAt(event.clientX);
-                let from = 0;
-                const hit = songs.find((s) => (from += s.frames) > at) ?? songs[songs.length - 1];
-                setRenaming(hit.id);
-              }}
-            >
-              <div className="tl-songs">
-                {songs.map((song, i) => (
-                  <SongBlock
-                    key={song.id}
-                    song={song}
-                    n={i + 1}
-                    now={i === current}
-                    colour={colour}
-                    grow={warp ? warp.width[i] : song.frames}
-                    renaming={renaming === song.id}
-                    selected={selected === song.id}
-                    onDone={(title) => {
-                      setRenaming(null);
-                      if (title) onRename?.(song.id, title);
-                    }}
-                  />
-                ))}
-              </div>
-            </div>
-          </div>
-
-          <div className="tl-over" aria-hidden="true">
-            <b className="playhead" style={{ left: pct(xOf(position / FPS)) }} />
-            {hover !== null && (
-              <>
-                <span className="ghost" style={{ left: pct(xOf(hover / FPS)) }} />
-                <span
-                  className={`hovertime${xOf(hover / FPS) > 0.85 ? " flip" : ""}`}
-                  style={{ left: pct(xOf(hover / FPS)) }}
-                >
-                  {clock(Math.floor(hover / FPS))}
+          {songs.length > 0 && (
+            <div className="tl-row tl-audio">
+              <div className="tl-label">
+                <span className="tl-name">
+                  <i className="audio" />
+                  <b>A1</b>
+                  <span>Songs</span>
                 </span>
-              </>
-            )}
-          </div>
+              </div>
+              <div
+                className="tl-lane"
+                {...scrub}
+                onPointerDown={(event) => {
+                  scrub.onPointerDown(event);
+                  if (event.button !== 0 || !songs.length || !onSelect) return;
+                  // Picks the song under the pointer, as clicking a clip does in a video editor.
+                  const at = frameAt(event.clientX);
+                  let from = 0;
+                  const hit = songs.find((s) => (from += s.frames) > at) ?? songs[songs.length - 1];
+                  onSelect(hit.id);
+                }}
+                title={onRename ? "Click a song to pick it; double-click to name it" : undefined}
+                onDoubleClick={(event) => {
+                  if (!onRename || !songs.length) return;
+                  // The song under the pointer: the lane holds the pointer while it is pressed.
+                  const at = frameAt(event.clientX);
+                  let from = 0;
+                  const hit = songs.find((s) => (from += s.frames) > at) ?? songs[songs.length - 1];
+                  setRenaming(hit.id);
+                }}
+              >
+                <div className="tl-songs">
+                  {songs.map((song, i) => (
+                    <SongBlock
+                      key={song.id}
+                      song={song}
+                      n={i + 1}
+                      now={i === current}
+                      colour={colour}
+                      grow={warp ? warp.width[i] : song.frames}
+                      renaming={renaming === song.id}
+                      selected={selected === song.id}
+                      onDone={(title) => {
+                        setRenaming(null);
+                        if (title) onRename?.(song.id, title);
+                      }}
+                    />
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {songs.length > 0 && (
+            <div className="tl-over" aria-hidden="true">
+              <b className="playhead" style={{ left: pct(xOf(position / FPS)) }} />
+              {hover !== null && (
+                <>
+                  <span className="ghost" style={{ left: pct(xOf(hover / FPS)) }} />
+                  <span
+                    className={`hovertime${xOf(hover / FPS) > 0.85 ? " flip" : ""}`}
+                    style={{ left: pct(xOf(hover / FPS)) }}
+                  >
+                    {clock(Math.floor(hover / FPS))}
+                  </span>
+                </>
+              )}
+            </div>
+          )}
         </div>
       </div>
       <input

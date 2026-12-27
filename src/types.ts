@@ -58,15 +58,30 @@ export type Look = {
   motion?: Partial<Motion>;
   dim: number;
   /** Which layout draws the video. Without it: the classic one. */
-  design?: "classic" | "card" | "poster" | "cover" | "sthea" | "play";
+  design?: "classic" | "card" | "poster" | "cover" | "sthea" | "play" | "focus" | "glass";
+  /**
+   * A duplicated template: the key its songs, photo, look and words are kept under, so it changes
+   * independently of the template it was copied from. Without it, the key is the design.
+   */
+  slot?: string;
   /** Play Card only: fonts and spacing of the text, as in a design tool. Without it: PLAY_TYPE. */
   type?: Typography;
   /** Play Card only: the effects of each layer, as in a design tool. A layer not here uses PLAY_EFFECTS. */
   effects?: Partial<Record<EffectLayer, Effect[]>>;
-  /** Play Card 16:9 only: layers hidden with the eye in the layers panel. */
+  /** Play Card and Focus List 16:9: layers hidden with the eye in the layers panel. */
   hidden?: PlayLayer[];
+  /** Floating lights only inside, or only outside, one of your shapes. */
+  motionMask?: MotionMask;
+  /** Layers and groups of the template locked in the layers panel, by their ids: not picked or dragged in the preview. */
+  locked?: string[];
   /** Play Card 16:9: how the photo card and the panel are laid out. */
   auto?: Partial<AutoLayout>;
+  /** Glass List: the glass panel hugs its song cards, with this padding around them and gap between them. */
+  stack?: { pad?: number; gap?: number };
+  /** Glass List: colours (#rrggbb) and opacities (0–1) of the glass panel, the song cards and the song playing's card. */
+  glassColors?: GlassColors;
+  /** Glass List: a gradient in place of the solid colour of the panel, the cards or the playing card. */
+  glassGradients?: Partial<Record<"panel" | "card" | "playing" | "progress" | "bars", Gradient>>;
   /** Play Card 16:9: each layer's clip on the timeline; a layer without one is there all along. */
   timeline?: Partial<Record<TrackLayer, LayerClip>>;
   /** Rectangles, text, pictures and other shapes you put on the video yourself, back to front. */
@@ -100,7 +115,34 @@ export type TextStyle = {
   strokeAlign?: "outside" | "center";
   /** Font for English letters and numbers; Khmer stays in `font`. Empty: `font` for everything. */
   latinFont?: string;
+  /** Glass List title: as wide as the glass panel (true, the default) or the size you set (false). */
+  fit?: boolean;
+  /** Glass List: the letters' colour, #rrggbb, and opacity 0–1. Without them: white, fully seen. */
+  color?: string;
+  opacity?: number;
+  /** Letter case, as a design tool sets it: as typed, UPPER, lower or Each Word Capitalized. Without it: as the template draws it. */
+  case?: TextCase;
 };
+export type ProgressStyle = "none" | "line" | "fill" | "soft" | "glow";
+export type GlassColors = {
+  panel?: string;
+  panelOpacity?: number;
+  card?: string;
+  cardOpacity?: number;
+  playing?: string;
+  playingOpacity?: number;
+  /** The light that fills the song playing as it plays: a gradient (the default) or this solid colour. */
+  progress?: string;
+  progressOpacity?: number;
+  progressSolid?: boolean;
+  /** How the progress shows: not at all (the default), a thin line along the bottom of the card, the part played filled, a soft wash, or a travelling glow. */
+  progressStyle?: ProgressStyle;
+  /** The moving bars on the song playing: a gradient (amber into orange, the default) or this solid colour. */
+  bars?: string;
+  barsOpacity?: number;
+  barsSolid?: boolean;
+};
+export type TextCase = "none" | "upper" | "lower" | "title";
 
 /** Play Card text: each piece has its own style, like separate text layers. */
 export type Typography = {
@@ -188,25 +230,38 @@ export type DesignElement = {
   radius: number;
   opacity: number;
   hidden?: boolean;
+  /** Locked, as in a design tool: it cannot be picked, moved or resized in the preview. */
+  locked?: boolean;
   /** Text: its words, size in design pixels, weight and alignment. */
   text?: string;
   size?: number;
   bold?: boolean;
   align?: "left" | "center" | "right";
   effects?: Effect[];
+  /** A shape filled with a gradient in place of its one colour, as a design tool's gradient fill. */
+  gradient?: Gradient;
+  /** Drawn over the background but under the template's words and list, not on top of everything. */
+  behind?: boolean;
+  /** A picture that comes with the app (a path under public/), shown until you replace it. */
+  src?: string;
+  /** Its clip on the timeline: when it is on screen and how it comes and goes. Without it: all along. */
+  clip?: LayerClip;
 };
 
 /** How a layer comes in or goes out on the timeline. */
 export type ClipMotion = "none" | "fade" | "up" | "down" | "left" | "right" | "zoom";
 /** The Play Card layers that have a track on the timeline. */
-export type TrackLayer = "title" | "credit" | "list" | "panel" | "photo" | "spectrum";
+export type TrackLayer = "title" | "credit" | "list" | "panel" | "photo" | "spectrum" | "eyebrow";
+/** A track on the timeline: a template's layer, or an element you drew ("el:" and its id). */
+export type TrackId = TrackLayer | `el:${string}`;
 /**
  * A layer's clip on the timeline: when it is on screen, in seconds of the whole video, and how it
  * comes in and goes out. `end` null keeps it to the end of the video.
  */
 export type LayerClip = { start: number; end: number | null; in: ClipMotion; out: ClipMotion; dur: number };
 /** The Play Card layers that can be hidden. */
-export type PlayLayer = "photo" | "spectrum" | "panel" | "title" | "credit" | "list" | "band";
+/** Layers hidden with the eye: Play Card's, and Focus List's handwritten line ("eyebrow"). */
+export type PlayLayer = "photo" | "spectrum" | "panel" | "title" | "credit" | "list" | "band" | "eyebrow" | "accent";
 /** The Play Card layers that take effects. */
 export type EffectLayer = "photo" | "panel" | "title" | "list";
 
@@ -240,6 +295,11 @@ export type Motion = {
   colour: "white" | "theme" | "warm";
   direction: "up" | "down";
 };
+/**
+ * A mask for the floating lights, as in a design tool: a shape you drew, by its id. The lights show
+ * only inside it or only outside it, with an edge as soft as `soft` design px. The shape is not drawn.
+ */
+export type MotionMask = { id: string; mode: "inside" | "outside"; soft: number };
 
 export type ThemeId = "midnight" | "violet" | "rose" | "amber" | "emerald" | "mono" | "custom";
 
@@ -251,6 +311,8 @@ export type Words = {
   nowPlaying: string;
   spectrumLabel: string;
   qualityLabel: string;
+  /** Focus List: the title's second part, in amber after the white `title`. Without it the title's last word is amber. */
+  accent?: string;
 };
 
 export type PhotoFrame = { x: number; y: number; zoom: number };
@@ -269,7 +331,13 @@ export type Settings = {
    */
   looks?: Partial<Record<string, Look>>;
   texts?: Partial<Record<string, Words>>;
+  /** Duplicated templates, in the order they were made; each draws with the design it was copied from. */
+  copies?: TemplateCopy[];
+  /** Names you gave templates, by key (a design, or a copy's id). */
+  names?: Partial<Record<string, string>>;
 };
+
+export type TemplateCopy = { id: string; name: string; design: NonNullable<Look["design"]> };
 
 export type Song = {
   id: string;

@@ -182,10 +182,12 @@ export const TextRow = (props: {
   value: string;
   list?: string;
   placeholder?: string;
+  /** Colour of the letter in the chip, when the text has a colour of its own. */
+  color?: string;
   onChange: (v: string) => void;
 }) => (
   <label className="textrow" htmlFor={props.id} title={props.label}>
-    <span className="chip" aria-hidden="true">
+    <span className="chip" aria-hidden="true" style={props.color ? { color: props.color } : undefined}>
       {props.icon}
     </span>
     <span className="stack">

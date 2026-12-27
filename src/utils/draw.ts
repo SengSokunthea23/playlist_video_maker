@@ -74,3 +74,17 @@ export const box = (ctx: Ctx, x: number, y: number, w: number, h: number, r: num
   ctx.beginPath();
   ctx.roundRect(x, y, w, h, r);
 };
+
+/** A title whole: Focus List keeps its amber part apart, in `accent`. */
+export const fullTitle = (words: { title: string; accent?: string }) =>
+  [words.title, words.accent].filter((part) => part?.trim()).join(" ");
+
+/** Text in a letter case: as typed, UPPER, lower, or the first letter of each word capitalized. Khmer has no case. */
+export const cased = (text: string, c?: "none" | "upper" | "lower" | "title") =>
+  c === "upper"
+    ? text.toUpperCase()
+    : c === "lower"
+      ? text.toLowerCase()
+      : c === "title"
+        ? text.replace(/(^|[\s\-("'“‘/])(\p{Ll})/gu, (_, a: string, b: string) => a + b.toUpperCase())
+        : text;

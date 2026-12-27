@@ -1,4 +1,16 @@
-import type { Effect, EffectLayer, Gradient, Look, Motion, MotionStyle, Settings, ThemeId, Typography } from "../types";
+import type {
+  Effect,
+  EffectLayer,
+  Gradient,
+  Look,
+  Motion,
+  MotionStyle,
+  Settings,
+  ThemeId,
+  Typography,
+  Words,
+  DesignElement,
+} from "../types";
 
 export type Theme = { from: string; to: string; glow: string; bar: string };
 
@@ -63,7 +75,8 @@ const base: Look = {
 /** The templates with a row of cards; they share their own set of options. */
 export const isCardRow = (look: Look) => look.design === "cover" || look.design === "sthea";
 
-export type Template = { name: string; look: Look };
+/** A built-in template: its look, and the words it opens with the first time. */
+export type Template = { name: string; look: Look; words?: Partial<Words> };
 
 const fx = (type: Effect["type"], x: number, y: number, blur: number, color: string, opacity: number): Effect => ({
   type,
@@ -108,6 +121,167 @@ export const PLAY_TYPE: Typography = {
   listY: 0,
 };
 
+/** Focus List's text, as in its design: Tilt Warp 64 / 31 px, the small line in spaced serif capitals. */
+export const FOCUS_TYPE: Typography = {
+  title: { font: "Tilt Warp", size: 64, lineHeight: 100, letterSpacing: 0, stroke: 0, case: "none" },
+  credit: { font: "Vast Shadow", size: 15, lineHeight: 100, letterSpacing: 0, stroke: 0, case: "upper" },
+  list: { font: "Tilt Warp", size: 31, lineHeight: 125, letterSpacing: -1, stroke: 0, case: "none" },
+  creditX: 0,
+  creditY: 0,
+  titleX: 0,
+  titleY: 0,
+  listX: 0,
+  listY: 0,
+};
+
+/** A soft blurred glow, as an ellipse with a layer blur in a design tool. */
+const glow = (id: string, name: string, x: number, y: number, w: number, h: number, fill: string, opacity: number) => ({
+  id,
+  kind: "ellipse" as const,
+  name,
+  layout: "landscape" as const,
+  x,
+  y,
+  w,
+  h,
+  rotation: 0,
+  fill,
+  fillOpacity: 1,
+  stroke: "#ffffff",
+  strokeOpacity: 0,
+  strokeWidth: 0,
+  radius: 0,
+  opacity,
+  behind: true,
+  effects: [{ type: "blur" as const, visible: true, x: 0, y: 0, blur: 180, color: "#000000", opacity: 1 }],
+});
+
+/**
+ * Focus List's light and shade, as layers you can move, size and colour: the black gradient from
+ * the top right to the bottom left, and blurred glows of colour in the photo. Back to front.
+ */
+export const FOCUS_ELEMENTS: DesignElement[] = [
+  {
+    id: "focus-shade",
+    kind: "rect",
+    name: "Black gradient",
+    layout: "landscape",
+    x: 0,
+    y: 0,
+    w: 1280,
+    h: 720,
+    rotation: 0,
+    fill: "#000000",
+    fillOpacity: 1,
+    stroke: "#ffffff",
+    strokeOpacity: 0,
+    strokeWidth: 0,
+    radius: 0,
+    opacity: 1,
+    behind: true,
+    // It covers the whole video, so it starts locked, as a background would be; unlock it to move it.
+    locked: true,
+    gradient: {
+      type: "linear",
+      angle: 135,
+      stops: [
+        { at: 0.15, color: "#000000", opacity: 0 },
+        { at: 0.4, color: "#000000", opacity: 0.2 },
+        { at: 0.6, color: "#000000", opacity: 0.6 },
+        { at: 0.85, color: "#000000", opacity: 0.95 },
+      ],
+    },
+  },
+  glow("focus-glow-1", "Glow, bottom", 725, 570, 550, 340, "#9438b8", 0.55),
+  glow("focus-glow-2", "Glow, right", 1220, 100, 160, 520, "#ea00ff", 0.3),
+  glow("focus-glow-3", "Glow, top", 730, -80, 340, 240, "#ea00ff", 0.18),
+];
+
+/** Glass List's text: a big title with a thick dark-green outline, the songs in white. */
+export const GLASS_TYPE: Typography = {
+  title: {
+    font: "",
+    size: 96,
+    lineHeight: 100,
+    letterSpacing: 0,
+    stroke: 1,
+    strokeColor: "#0b4a3c",
+    strokeWidth: 5,
+    strokeAlign: "outside",
+    case: "none",
+  },
+  credit: { font: "", size: 15, lineHeight: 100, letterSpacing: 4, stroke: 0, case: "upper", opacity: 0.3 },
+  list: { font: "", size: 28, lineHeight: 226, letterSpacing: 0, stroke: 0, case: "none" },
+  creditX: 0,
+  creditY: 0,
+  titleX: 0,
+  titleY: 0,
+  listX: 0,
+  listY: 0,
+};
+
+/**
+ * Glass List's layers, back to front: a teal shade on the right for the title, glows of teal light,
+ * and the S-Thea logo at the top left (a picture that comes with the app; replace it with yours).
+ */
+export const GLASS_ELEMENTS: DesignElement[] = [
+  {
+    id: "glass-shade",
+    kind: "rect",
+    name: "Teal shade",
+    layout: "landscape",
+    x: 0,
+    y: 0,
+    w: 1280,
+    h: 720,
+    rotation: 0,
+    fill: "#063b33",
+    fillOpacity: 1,
+    stroke: "#ffffff",
+    strokeOpacity: 0,
+    strokeWidth: 0,
+    radius: 0,
+    opacity: 1,
+    behind: true,
+    locked: true,
+    gradient: {
+      type: "linear",
+      angle: 0,
+      stops: [
+        { at: 0.3, color: "#063b33", opacity: 0 },
+        { at: 0.55, color: "#063b33", opacity: 0.45 },
+        { at: 1, color: "#063b33", opacity: 0.8 },
+      ],
+    },
+  },
+  glow("glass-glow-1", "Glow, top right", 760, -260, 620, 420, "#3fe0bd", 0.32),
+  glow("glass-glow-2", "Glow, bottom", 520, 560, 560, 340, "#2bd3b0", 0.28),
+  {
+    id: "glass-logo",
+    kind: "image",
+    name: "Logo",
+    layout: "landscape",
+    x: 22,
+    y: 22,
+    w: 56,
+    h: 56,
+    rotation: 0,
+    fill: "#ffffff",
+    fillOpacity: 1,
+    stroke: "#ffffff",
+    strokeOpacity: 0,
+    strokeWidth: 0,
+    radius: 28,
+    opacity: 1,
+    src: "./templates/sthea-logo.png",
+    effects: [{ type: "drop", visible: true, x: 0, y: 3, blur: 10, color: "#000000", opacity: 0.3 }],
+  },
+];
+
+/** A look's elements; Focus List and Glass List start with their own until you change them. */
+export const elementsOf = (look: Look): DesignElement[] =>
+  look.elements ?? (look.design === "focus" ? FOCUS_ELEMENTS : look.design === "glass" ? GLASS_ELEMENTS : []);
+
 export const TEMPLATES: Template[] = [
   { name: "Night drive", look: base },
   { name: "Poster", look: { ...base, design: "poster", theme: "amber", side: "left", spectrum: "dots", dust: false } },
@@ -117,6 +291,21 @@ export const TEMPLATES: Template[] = [
   {
     name: "Play Card",
     look: { ...base, design: "play", theme: "rose", spectrum: "peaks", dust: false, type: PLAY_TYPE },
+  },
+  {
+    name: "Focus List",
+    look: { ...base, design: "focus", theme: "violet", dust: false, type: FOCUS_TYPE },
+    words: {
+      title: "KAIROVEN",
+      accent: "FOCUS",
+      eyebrow: "DEEP STUDY SONGS",
+      subtitle: "Original AI music • Soft & peaceful melodies ♡ • 2026",
+    },
+  },
+  {
+    name: "Glass List",
+    look: { ...base, design: "glass", theme: "emerald", dust: false, type: GLASS_TYPE },
+    words: { title: "ចាំមើលពីចម្ងាយ", subtitle: "S-Thea AI Original Song", nowPlaying: "កំពុងស្តាប់" },
   },
 ];
 

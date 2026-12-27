@@ -1,4 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  BARS_GRADIENT,
+  GLASS_COLORS,
+  GLASS_EFFECTS,
+  GLASS_STACK,
+  glassRects,
+  lineGradient,
+  progressGradient,
+} from "./video/templates/GlassList";
 import { BANDS, FPS, analyse, clock } from "./video/audio";
 import { ExportDialog } from "./components/ExportDialog";
 import { ShortPanel } from "./components/ShortPanel";
@@ -15,7 +24,7 @@ import { PanelImagePanel } from "./components/PanelImagePanel";
 import { UploadDialog } from "./components/UploadDialog";
 import { SHAPES, Toolbar, type Tool } from "./components/Toolbar";
 import { type Handle, elementAt, resized, textHeight } from "./video/elements";
-import { family } from "./utils/draw";
+import { family, fullTitle } from "./utils/draw";
 import { openPhoto } from "./utils/photo";
 import { Renderer, type Scene, songAt, totalFrames } from "./video/renderer";
 import { clipOf } from "./utils/short";
@@ -27,6 +36,9 @@ import {
   MOTION_DIRECTION,
   PLAY_EFFECTS,
   PLAY_TYPE,
+  FOCUS_TYPE,
+  GLASS_TYPE,
+  elementsOf,
   TEMPLATES,
   THEMES,
   type Template,
@@ -36,15 +48,18 @@ import {
 import type {
   EffectLayer,
   EffectType,
+  Gradient,
   Look,
   Motion,
   MotionStyle,
   PhotoFrame,
   Settings,
   Song,
+  TemplateCopy,
   TextStyle,
   ThemeId,
   TrackLayer,
+  TrackId,
   Typography,
   Words,
   ClipMotion,
@@ -55,6 +70,8 @@ import type {
 import { usePlayer } from "./hooks/usePlayer";
 import { PLAY_GRID, area } from "./video/grid";
 import { autoOf, playLayers, typeOf } from "./video/templates/PlayCard";
+import { titleParts } from "./video/templates/FocusList";
+import { isVideo, soundOf } from "./utils/videoSound";
 import { tracksOf } from "./video/clips";
 
 /** Each layer's track on the timeline: its name in Play Card and the colour of its clip. */
@@ -65,6 +82,7 @@ const TRACK_INFO: Record<TrackLayer, [string, string]> = {
   panel: ["Panel", "#3e63dd"],
   photo: ["Photo card", "#30a46c"],
   spectrum: ["Music spectrum", "#8e4ec6"],
+  eyebrow: ["Handwritten line", "#d6409f"],
 };
 /** A clip as it starts when a layer is first given one: there all along, fading in and out. */
 const NEW_CLIP: LayerClip = { start: 0, end: null, in: "fade", out: "fade", dur: 0.8 };
@@ -107,7 +125,15 @@ const newId = () => `el-${Date.now().toString(36)}${Math.random().toString(36).s
 const TIMELINE_MIN = 120;
 const TIMELINE_MAX = 520;
 
-/** The text layers of Play Card that have their own typography. */
+/** Letter case, as Figma shows it: as typed, UPPER, lower, Each Word. */
+const CASES = [
+  ["none", "—", "As typed"],
+  ["upper", "AG", "UPPER CASE"],
+  ["lower", "ag", "lower case"],
+  ["title", "Ag", "Each Word Starts With A Capital"],
+] as const;
+
+/** The text layers of Play Card and Focus List that have their own typography. */
 const TEXT_LAYERS = [
   ["title", "Title"],
   ["credit", "Line below"],
@@ -187,11 +213,45 @@ const FX_TYPES: Record<EffectLayer, EffectType[]> = {
   list: ["drop", "blur", "glass"],
 };
 
+/** The effects each Glass List layer can have. */
+const GLASS_FX_TYPES: Record<EffectLayer, EffectType[]> = {
+  title: ["drop", "inner", "blur"],
+  list: ["drop", "inner", "blur"],
+  panel: ["drop", "inner", "blur"],
+  photo: ["blur"],
+};
+
 /** The layout guide drawn over the preview, in percent of the frame, so it scales with it. */
 const GUIDE = {
   columns: Array.from({ length: PLAY_GRID.columns }, (_, i) => area(PLAY_GRID, i + 1, 1, 1, PLAY_GRID.rows)),
   rows: Array.from({ length: PLAY_GRID.rows }, (_, i) => area(PLAY_GRID, 1, i + 1, PLAY_GRID.columns, 1)),
 };
+/** A first gradient for a Glass List colour: the colour, into a lighter one of it, left to right. */
+const glassGradientFrom = (colour: string): Gradient => {
+  const n = parseInt(colour.slice(1, 7), 16) || 0;
+  const light = [16, 8, 0]
+    .map((shift) =>
+      Math.round(((n >> shift) & 255) * 0.6 + 255 * 0.4)
+        .toString(16)
+        .padStart(2, "0"),
+    )
+    .join("");
+  return {
+    type: "linear",
+    angle: 0,
+    stops: [
+      { at: 0, color: colour, opacity: 1 },
+      { at: 1, color: `#${light}`, opacity: 1 },
+    ],
+  };
+};
+/** A box in the 1280 × 720 design, as a share of the preview. */
+const designPercent = (r: { x: number; y: number; w: number; h: number }) => ({
+  left: `${(r.x / 1280) * 100}%`,
+  top: `${(r.y / 720) * 100}%`,
+  width: `${(r.w / 1280) * 100}%`,
+  height: `${(r.h / 720) * 100}%`,
+});
 const percent = (r: { x: number; y: number; w: number; h: number }) => ({
   left: `${(r.x / PLAY_GRID.w) * 100}%`,
   top: `${(r.y / PLAY_GRID.h) * 100}%`,
@@ -288,6 +348,28 @@ const FONTS = [
   ...[500, 700, 900].map((weight) => ["Inter UI", `inter-latin-${weight}-normal`, weight] as const),
   ...[500, 700].map((weight) => ["Kantumruy UI", `kantumruy-pro-khmer-${weight}-normal`, weight] as const),
   ...[500, 700].map((weight) => ["Noto Khmer UI", `noto-sans-khmer-khmer-${weight}-normal`, weight] as const),
+  // Focus List: its English words are in Tilt Warp.
+  ["Tilt Warp UI", "tilt-warp-latin-400-normal", 400] as const,
+  ["Vujahday Script UI", "vujahday-script-latin-400-normal", 400] as const,
+  ["Vast Shadow UI", "vast-shadow-latin-400-normal", 400] as const,
+];
+/** Names of the demo songs in Focus List, which is in English. */
+const FOCUS_DEMO = [
+  "The Home That Raised Me",
+  "Grandma's Garden",
+  "Mom's Humming In The Kitchen",
+  "Dad's Old Radio",
+  "Photographs On The Wall",
+  "The Chair By The Window",
+];
+/** Names of the demo songs in Glass List, which is in Khmer. */
+const GLASS_DEMO = [
+  "ស្នាផ្លែកបណ្តោះអាសន្ន",
+  "ទឹកភ្នែកលាក់បាំង",
+  "រស់ព្រោះចាំមើលបងថៃគេ",
+  "ភារកិច្ចការពារ",
+  "សន្យាចាំនឹងរស់",
+  "ទឹកភ្នែកសាក្សី",
 ];
 const loadFonts = () =>
   Promise.all(
@@ -305,8 +387,9 @@ const fetchBlob = async (path: string) => {
   return response.blob();
 };
 
-/** Songs are MP3 or M4A files. */
+/** Songs are MP3 or M4A files, or MP4 videos whose sound is kept. */
 const isAudio = (file: File) =>
+  isVideo(file) ||
   /\.(mp3|m4a)$/i.test(file.name) ||
   ["audio/mpeg", "audio/mp3", "audio/mp4", "audio/x-m4a", "audio/m4a"].includes(file.type);
 const titleFrom = (name: string) => name.replace(/\.[^.]+$/, "").replace(/^\d+[\s._-]+/, "") || name;
@@ -318,6 +401,8 @@ const ICONS = {
   pause: "M7 5h3.5v14H7zM13.5 5H17v14h-3.5z",
   up: "M12 7l6 7-1.6 1.4L12 10.2l-4.4 5.2L6 14z",
   down: "M12 17l-6-7 1.6-1.4 4.4 5.2 4.4-5.2L18 10z",
+  copy: "M16 1H4a2 2 0 0 0-2 2v14h2V3h12zm3 4H8a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2zm0 16H8V7h11z",
+  edit: "M3 17.25V21h3.75L17.81 9.94l-3.75-3.75zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75z",
   remove: "M6.4 5L12 10.6 17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6 10.6 12 5 6.4z",
 };
 const Icon = ({ name }: { name: keyof typeof ICONS }) => (
@@ -340,10 +425,28 @@ const PhotoChip = ({ photo }: { photo: ImageBitmap | null }) => {
 
 /** A real frame of the video, small. */
 /** The template designs; each can have its own photo. */
-const DESIGNS = ["classic", "card", "poster", "cover", "sthea", "play"] as const;
+const DESIGNS = ["classic", "card", "poster", "cover", "sthea", "play", "focus", "glass"] as const;
 const designOf = (look: Look) => look.design ?? "classic";
+/** Where a template keeps its songs, photo, look and words: a copy under its own id, others under the design. */
+const keyOf = (look: Look) => look.slot ?? designOf(look);
 /** The built-in template that uses a design, by name. */
 const designName = (design: string) => TEMPLATES.find((t) => designOf(t.look) === design)?.name ?? "this template";
+
+/**
+ * Songs for drawing the card of a template that has none yet, so it still shows its design: the
+ * demo names, with a gentle made-up sound for the bars. Never played or saved.
+ */
+const samples: Record<string, Song[]> = {};
+const sampleSongs = (kind: string): Song[] =>
+  (samples[kind] ??= (kind === "focus" ? FOCUS_DEMO : kind === "glass" ? GLASS_DEMO : DEMO_TITLES).map((title, i) => {
+    const frames = 200 * FPS;
+    const levels = new Uint8Array(frames * BANDS);
+    for (let k = 0; k < levels.length; k++) {
+      const b = k % BANDS;
+      levels[k] = Math.round(150 * (1 - b / BANDS) * (0.6 + 0.4 * Math.sin(k / BANDS / 7 + b)));
+    }
+    return { id: `sample-${kind}-${i}`, title, blob: new Blob(), frames, levels };
+  }));
 
 const Thumb = ({ scene, look, own }: { scene: Scene; look: Look; own?: { photo: ImageBitmap; frame: PhotoFrame } }) => {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -377,9 +480,18 @@ export const App = () => {
   /** Photos of single templates, by design: Replace changes only the template in use. */
   const [designPhotos, setDesignPhotos] = useState<Record<string, ImageBitmap>>({});
   const design = designOf(settings.look);
-  const designRef = useRef(design);
-  designRef.current = design;
-  const songs = lists[design] ?? NO_SONGS;
+  /** The key of the template in use: its design, or the id of a duplicated template. */
+  const slot = keyOf(settings.look);
+  /** Every template's key: the designs, then the duplicated templates. */
+  const allKeys: string[] = [...DESIGNS, ...(settings.copies ?? []).map((c) => c.id)];
+  /** The design a template key draws with. */
+  const designAt = (key: string) => settings.copies?.find((c) => c.id === key)?.design ?? key;
+  /** A template's name: the one you gave it, else its own. */
+  const nameOf = (key: string) =>
+    settings.names?.[key] ?? settings.copies?.find((c) => c.id === key)?.name ?? designName(key);
+  const designRef = useRef(slot);
+  designRef.current = slot;
+  const songs = lists[slot] ?? NO_SONGS;
   const setSongsIn = useCallback(
     (d: string, next: Song[] | ((list: Song[]) => Song[])) =>
       setLists((all) => ({ ...all, [d]: typeof next === "function" ? next(all[d] ?? []) : next })),
@@ -420,7 +532,7 @@ export const App = () => {
     setNotice(null);
     setSteps((n) => n + 1);
   };
-  const ownPhoto = designPhotos[design] ?? null;
+  const ownPhoto = designPhotos[slot] ?? null;
   const shownPhoto = ownPhoto ?? photo;
   /** The crop of a design's photo: each design has its own, so moving one photo moves no other. */
   const frameOf = (d: string) => settings.frames?.[d] ?? (designPhotos[d] ? DEFAULTS.photo : settings.photo);
@@ -445,11 +557,20 @@ export const App = () => {
   const [ready, setReady] = useState(false);
   const [adding, setAdding] = useState("");
   const [notice, setNotice] = useState<{ text: string; undo?: () => void } | null>(null);
+  // A message goes away by itself after 10 seconds; a new one starts its own 10 seconds.
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(null), 10_000);
+    return () => clearTimeout(timer);
+  }, [notice]);
   const [dropping, setDropping] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [thumbnail, setThumbnail] = useState(false);
   const [templateName, setTemplateName] = useState("");
+  /** The template whose name is being changed, by key (mine:<name> for one of yours). */
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const renameCancel = useRef(false);
   const [guide, setGuide] = useState(false);
   const [layer, setLayer] = useState<TextLayer>("title");
   const [fxLayer, setFxLayer] = useState<EffectLayer>("photo");
@@ -476,13 +597,17 @@ export const App = () => {
   /** The layer chosen in the layers panel, by id; it names a part inside a selectable layer too. */
   const [activeNode, setActiveNode] = useState("page");
   /** Templates without a layers panel: the track picked on the timeline, for its animation settings. */
-  const [pickedTrack, setPickedTrack] = useState<TrackLayer | null>(null);
+  const [pickedTrack, setPickedTrack] = useState<TrackId | null>(null);
   /** The song picked on the timeline's audio track. */
   const [selSong, setSelSong] = useState<string | null>(null);
   // Elements you draw with the toolbar: the tool in hand, the element picked, and their pictures.
   const [tool, setTool] = useState<Tool>("move");
   const [selEl, setSelEl] = useState<string | null>(null);
   const [hoverEl, setHoverEl] = useState<string | null>(null);
+  // A layer just picked shows its settings from the top, wherever the panel was scrolled to.
+  useEffect(() => {
+    if (selEl) document.getElementById("tab-panel")?.scrollTo({ top: 0 });
+  }, [selEl]);
   const [elPics, setElPics] = useState<Record<string, ImageBitmap>>({});
   const elDrag = useRef<{
     mode: "create" | "move" | "resize";
@@ -557,9 +682,10 @@ export const App = () => {
       // The one song list of earlier versions stays with the template that was in use.
       await storage.migrateOrder(designOf(settings.look));
       const [savedPhoto] = await Promise.all([storage.loadPhoto(), loadFonts()]);
-      const saved = await Promise.all(DESIGNS.map(async (d) => [d, await storage.loadSongs(d)] as const));
+      const saved = await Promise.all(allKeys.map(async (d) => [d, await storage.loadSongs(d)] as const));
       nothingSaved = saved.every(([, list]) => !list);
-      void storage.pruneSongs();
+      // Deleted copies of templates first, so their songs are forgotten too.
+      void storage.pruneCopies(allKeys.filter((k) => k.startsWith("copy-"))).then(() => storage.pruneSongs());
       const picture = await (savedPhoto ? openPhoto(savedPhoto).catch(() => null) : Promise.resolve(null)).then(
         async (own) => own ?? openPhoto(await fetchBlob("./demo/background.jpg")),
       );
@@ -588,7 +714,17 @@ export const App = () => {
       setPhotos(own);
       setLists(
         Object.fromEntries(
-          saved.map(([d, list]) => [d, list ?? demo.map((song, i): Song => ({ ...song, id: `demo-${d}-${i}` }))]),
+          saved.map(([d, list]) => [
+            d,
+            list ??
+              demo.map((song, i): Song => ({
+                ...song,
+                id: `demo-${d}-${i}`,
+                // Focus List is an English template: its demo songs have English names.
+                ...(designAt(d) === "focus" && FOCUS_DEMO[i] ? { title: FOCUS_DEMO[i] } : {}),
+                ...(designAt(d) === "glass" && GLASS_DEMO[i] ? { title: GLASS_DEMO[i] } : {}),
+              })),
+          ]),
         ),
       );
       player.seek(0);
@@ -621,18 +757,18 @@ export const App = () => {
     }
   }, [lists, ready]);
   // Another template, other songs: start from its beginning.
-  const shownDesign = useRef(design);
+  const shownDesign = useRef(slot);
   useEffect(() => {
-    if (shownDesign.current === design) return;
-    shownDesign.current = design;
+    if (shownDesign.current === slot) return;
+    shownDesign.current = slot;
     player.seek(0);
     setPickedTrack(null);
     setSelSong(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [design]);
+  }, [slot]);
 
   songsNow.current = songs;
-  const designFrame = frameOf(design);
+  const designFrame = frameOf(slot);
   const sceneSettings = useMemo(() => ({ ...settings, photo: designFrame }), [settings, designFrame]);
   const scene = useMemo(
     () =>
@@ -643,20 +779,20 @@ export const App = () => {
             photo: shownPhoto,
             photos,
             band: band ?? undefined,
-            backdrop: backdrops[design],
+            backdrop: backdrops[slot],
             backdrops: songBacks,
             bands: songBands,
-            panelPicture: panelPics[design],
+            panelPicture: panelPics[slot],
             pictures: elPics,
           }
         : null,
-    [sceneSettings, songs, shownPhoto, photos, band, backdrops, songBacks, songBands, panelPics, design, elPics],
+    [sceneSettings, songs, shownPhoto, photos, band, backdrops, songBacks, songBands, panelPics, slot, elPics],
   );
 
   useEffect(() => {
     let live = true;
     void Promise.all(
-      DESIGNS.map(async (d) => {
+      allKeys.map(async (d) => {
         const blob = await storage.loadPicture(`photo:${d}`);
         return [d, blob ? await openPhoto(blob).catch(() => null) : null] as const;
       }),
@@ -703,7 +839,7 @@ export const App = () => {
   useEffect(() => {
     let live = true;
     void Promise.all(
-      DESIGNS.map(async (d) => {
+      allKeys.map(async (d) => {
         const blob = await storage.loadPicture(`back:${d}`);
         return [d, blob ? await openPhoto(blob).catch(() => null) : null] as const;
       }),
@@ -719,7 +855,7 @@ export const App = () => {
   useEffect(() => {
     let live = true;
     void Promise.all(
-      DESIGNS.map(async (d) => {
+      allKeys.map(async (d) => {
         const blob = await storage.loadPicture(`panel:${d}`);
         return [d, blob ? await openPhoto(blob).catch(() => null) : null] as const;
       }),
@@ -895,11 +1031,13 @@ export const App = () => {
     for (const [i, file] of audio.entries()) {
       setAdding(`Reading song ${i + 1} of ${audio.length}: ${titleFrom(file.name)}`);
       try {
+        // A video: only its sound is kept, as M4A.
+        const blob = isVideo(file) ? await soundOf(file) : file;
         const song: Song = {
           id: `${Date.now()}-${i}`,
           title: titleFrom(file.name),
-          blob: file,
-          ...(await analyse(file)),
+          blob,
+          ...(await analyse(blob)),
         };
         void storage.saveSong(song);
         // Your first own song replaces the demo songs.
@@ -938,7 +1076,7 @@ export const App = () => {
   } | null>(null);
   const startSongDrag = (event: React.PointerEvent<HTMLLIElement>, index: number) => {
     const target = event.target as Element;
-    if (event.button !== 0 || target.closest("input, button, label")) return;
+    if (event.button !== 0 || target.closest("input, button, label") || ticked) return;
     const items = [...(songList.current?.children ?? [])] as HTMLElement[];
     const rects = items.map((li) => li.getBoundingClientRect());
     const step = rects.length > 1 ? rects[1].top - rects[0].top : (rects[0]?.height ?? 48);
@@ -1019,7 +1157,7 @@ export const App = () => {
     }, 500);
   };
   /** Templates with songs of their own that can be copied here; the copies are independent. */
-  const copyFrom = DESIGNS.filter((d) => d !== design && (lists[d] ?? []).some((song) => !song.id.startsWith("demo-")));
+  const copyFrom = allKeys.filter((d) => d !== slot && (lists[d] ?? []).some((song) => !song.id.startsWith("demo-")));
   const copySongs = (from: string) => {
     const source = (lists[from] ?? []).filter((song) => !song.id.startsWith("demo-"));
     const stamp = Date.now();
@@ -1034,7 +1172,7 @@ export const App = () => {
     });
     setSongs((current) => [...current.filter((song) => !song.id.startsWith("demo-")), ...copies]);
     setNotice({
-      text: `Copied ${copies.length} songs from ${designName(from)}. Changing them here changes only this template.`,
+      text: `Copied ${copies.length} songs from ${nameOf(from)}. Changing them here changes only this template.`,
     });
   };
   /**
@@ -1134,6 +1272,47 @@ export const App = () => {
     remember();
     setSongs((list) => list.map((s) => (s.id === id ? { ...s, title } : s)));
   };
+  /** Songs ticked to delete together; null while the list is not in select mode. */
+  const [ticked, setTicked] = useState<Set<string> | null>(null);
+  const lastTick = useRef<number | null>(null);
+  // Another template's list is another list: select mode ends.
+  useEffect(() => setTicked(null), [slot]);
+  /** Ticks or unticks a song; with Shift, every song between it and the last one ticked as well. */
+  const tick = (index: number, range: boolean) => {
+    const id = songs[index]?.id;
+    if (!id) return;
+    // The range is taken now, before the last ticked song changes to this one.
+    const last = lastTick.current;
+    const from = range && last !== null ? Math.min(last, index) : index;
+    const to = range && last !== null ? Math.max(last, index) : index;
+    setTicked((now) => {
+      const next = new Set(now ?? []);
+      const on = !next.has(id);
+      for (let i = from; i <= to; i++) {
+        if (on) next.add(songs[i].id);
+        else next.delete(songs[i].id);
+      }
+      return next;
+    });
+    lastTick.current = index;
+  };
+  /** Deletes every ticked song at once; Undo brings them all back where they were. */
+  const removeTicked = () => {
+    if (!ticked?.size) return;
+    const before = songs;
+    const gone = songs.filter((s) => ticked.has(s.id));
+    remember();
+    setSongs((list) => list.filter((s) => !ticked.has(s.id)));
+    setTicked(null);
+    setNotice({
+      text: gone.length === 1 ? `Removed ${gone[0].title}` : `Removed ${gone.length} songs`,
+      undo: () => {
+        setSongs(before);
+        setNotice(null);
+      },
+    });
+  };
+
   const remove = (song: Song, index: number) => {
     remember();
     setSongs((list) => list.filter((s) => s.id !== song.id));
@@ -1148,7 +1327,8 @@ export const App = () => {
 
   const saveTemplate = () => {
     const name = templateName.trim() || `My template ${mine.length + 1}`;
-    const next = [...mine.filter((t) => t.name !== name), { name, look }];
+    // A style, not a copy of a template: it is used on the template it is chosen in.
+    const next = [...mine.filter((t) => t.name !== name), { name, look: { ...look, slot: undefined } }];
     setMine(next);
     storage.saveTemplates(next);
     setTemplateName("");
@@ -1162,6 +1342,127 @@ export const App = () => {
       undo: () => {
         setMine(mine);
         storage.saveTemplates(mine);
+        setNotice(null);
+      },
+    });
+  };
+
+  /** Renames a template; an empty name brings back its own name. */
+  const renameTemplate = (template: Template, own: boolean, value: string) => {
+    const name = value.trim();
+    if (own) {
+      if (!name || name === template.name) return;
+      const next = mine.map((t) => (t === template ? { ...t, name } : t));
+      setMine(next);
+      storage.saveTemplates(next);
+      return;
+    }
+    const key = keyOf(template.look);
+    setSettings((s) => {
+      const names = { ...s.names };
+      const first = s.copies?.find((c) => c.id === key)?.name ?? designName(key);
+      if (!name || name === first) delete names[key];
+      else names[key] = name;
+      return { ...s, names };
+    });
+  };
+  /**
+   * Duplicates a template with everything of its own (look, words, songs, photo, backgrounds), as
+   * a new template that changes on its own: changing the copy never changes the one it came from.
+   */
+  const duplicateTemplate = async (key: string) => {
+    const id = `copy-${Date.now().toString(36)}`;
+    const kind = designAt(key) as TemplateCopy["design"];
+    const name = `${nameOf(key)} copy`;
+    const base = TEMPLATES.find((t) => designOf(t.look) === kind);
+    const fromLook = key === slot ? settings.look : (settings.looks?.[key] ?? base?.look ?? DEFAULTS.look);
+    const fromWords = key === slot ? settings.words : settings.texts?.[key];
+    // The songs are copied with ids of their own, so a change to a song in one never reaches the other.
+    const source = lists[key] ?? [];
+    const stamp = Date.now();
+    const songsCopy = source.map((song, i): Song => ({
+      ...song,
+      id: song.id.startsWith("demo-") ? `demo-${id}-${i}` : `${stamp}-${i}`,
+    }));
+    songsCopy.forEach((song, i) => {
+      if (song.id.startsWith("demo-")) return;
+      const old = source[i].id;
+      void storage.saveSong(song);
+      void storage.loadPicture(`band:${old}`).then((blob) => blob && storage.savePicture(`band:${song.id}`, blob));
+      void storage
+        .loadPicture(`back:song:${old}`)
+        .then((blob) => blob && storage.savePicture(`back:song:${song.id}`, blob));
+    });
+    setPhotos((all) => {
+      const next = { ...all };
+      source.forEach((song, i) => {
+        if (all[song.id]) next[songsCopy[i].id] = all[song.id];
+      });
+      return next;
+    });
+    setLists((all) => ({ ...all, [id]: songsCopy }));
+    const pictures = [
+      [designPhotos, setDesignPhotos, "photo"],
+      [backdrops, setBackdrops, "back"],
+      [panelPics, setPanelPics, "panel"],
+    ] as const;
+    for (const [all, set, prefix] of pictures) {
+      const picture = all[key];
+      if (!picture) continue;
+      set((now) => ({ ...now, [id]: picture }));
+      void storage.loadPicture(`${prefix}:${key}`).then((blob) => blob && storage.savePicture(`${prefix}:${id}`, blob));
+    }
+    setSettings((s) => ({
+      ...s,
+      copies: [...(s.copies ?? []), { id, name, design: kind }],
+      looks: { ...s.looks, [id]: { ...fromLook, slot: id } },
+      texts: fromWords ? { ...s.texts, [id]: fromWords } : s.texts,
+      frames: s.frames?.[key] ? { ...s.frames, [id]: s.frames[key] } : s.frames,
+    }));
+    setRenaming(id);
+  };
+  /** Deletes a duplicated template, with Undo. The one in use goes back to the template it was copied from. */
+  const deleteCopy = (id: string) => {
+    const copy = settings.copies?.find((c) => c.id === id);
+    if (!copy) return;
+    const lookNow = slot === id ? settings.look : settings.looks?.[id];
+    const wordsNow = slot === id ? settings.words : settings.texts?.[id];
+    const frameNow = settings.frames?.[id];
+    const nameNow = settings.names?.[id];
+    const list = lists[id];
+    const pictures = { photo: designPhotos[id], back: backdrops[id], panel: panelPics[id] };
+    const base = TEMPLATES.find((t) => designOf(t.look) === copy.design);
+    if (slot === id && base) chooseTemplate(base, false);
+    const drop = <T,>(all: Partial<Record<string, T>> | undefined) => {
+      if (!all) return all;
+      const { [id]: _gone, ...rest } = all;
+      return rest;
+    };
+    setSettings((s) => ({
+      ...s,
+      copies: s.copies?.filter((c) => c.id !== id),
+      looks: drop(s.looks),
+      texts: drop(s.texts),
+      frames: drop(s.frames),
+      names: drop(s.names),
+    }));
+    setLists(({ [id]: _gone, ...rest }) => rest);
+    delete savedLists.current[id];
+    setNotice({
+      text: `Deleted ${nameNow ?? copy.name}`,
+      undo: () => {
+        setSettings((s) => ({
+          ...s,
+          copies: [...(s.copies ?? []), copy],
+          looks: lookNow ? { ...s.looks, [id]: lookNow } : s.looks,
+          texts: wordsNow ? { ...s.texts, [id]: wordsNow } : s.texts,
+          frames: frameNow ? { ...s.frames, [id]: frameNow } : s.frames,
+          names: nameNow ? { ...s.names, [id]: nameNow } : s.names,
+        }));
+        if (list) setLists((all) => ({ ...all, [id]: list }));
+        if (pictures.photo) setDesignPhotos((all) => ({ ...all, [id]: pictures.photo! }));
+        if (pictures.back) setBackdrops((all) => ({ ...all, [id]: pictures.back! }));
+        if (pictures.panel) setPanelPics((all) => ({ ...all, [id]: pictures.panel! }));
         setNotice(null);
       },
     });
@@ -1203,7 +1504,7 @@ export const App = () => {
   const editFrame = (change: Partial<PhotoFrame>) =>
     ownSong
       ? patchSong(ownSong.id, { frame: { ...vframe, ...change } })
-      : setSettings((s) => ({ ...s, frames: { ...s.frames, [design]: { ...frameOf(design), ...change } } }));
+      : setSettings((s) => ({ ...s, frames: { ...s.frames, [slot]: { ...frameOf(slot), ...change } } }));
   const editLook = (change: Partial<Look>) =>
     ownSong ? patchSong(ownSong.id, { look: { ...ownSong.look, ...change } }) : setLook(change);
   const vtype: Typography = typeOf(vlook);
@@ -1232,45 +1533,90 @@ export const App = () => {
   const layerRects = playLayers(vlook, songs.length, vwords.subtitle);
   // The layers' clips on the timeline, front first.
   const seconds = total / FPS;
-  const layerClip = (id: TrackLayer) => vlook.timeline?.[id];
+  /** A track's clip: an element's own, or a template layer's in the look. */
+  const layerClip = (id: TrackId) =>
+    id.startsWith("el:")
+      ? elementsOf(vlook).find((e) => `el:${e.id}` === id)?.clip
+      : vlook.timeline?.[id as TrackLayer];
   // Every template has its own tracks: the parts it is made of.
   const trackList = tracksOf(vlook, layout);
-  const trackName = (id: TrackLayer) => trackList.find(([t]) => t === id)?.[1] ?? TRACK_INFO[id][0];
-  const tracks: Track[] = trackList.map(([id, label]) => {
+  const trackName = (id: TrackId) =>
+    id.startsWith("el:")
+      ? (elementsOf(vlook).find((e) => `el:${e.id}` === id)?.name ?? "Element")
+      : (trackList.find(([t]) => t === id)?.[1] ?? TRACK_INFO[id as TrackLayer][0]);
+  /** The colour of an element's clip on the timeline, by its kind. */
+  const elColour = (e: DesignElement) => (e.kind === "image" ? "#12a594" : e.kind === "text" ? "#d6409f" : "#5b5bd6");
+  // Your elements first, front first, then the template's own layers.
+  const trackRows: [TrackId, string, string, boolean][] = [
+    ...[...elementsOf(vlook)]
+      .filter((e) => e.layout === layout)
+      .reverse()
+      .map((e): [TrackId, string, string, boolean] => [`el:${e.id}`, e.name, elColour(e), !!e.hidden]),
+    ...trackList.map(([id, label]): [TrackId, string, string, boolean] => [
+      id,
+      id === "title" && fullTitle(vwords) ? fullTitle(vwords) : label,
+      TRACK_INFO[id][1],
+      (vlook.hidden ?? []).includes(id as never),
+    ]),
+  ];
+  const tracks: Track[] = trackRows.map(([id, label, colour, hidden]) => {
     const clip = layerClip(id);
     const start = Math.min(clip?.start ?? 0, Math.max(0, seconds - 0.5));
     const end = Math.max(start + 0.5, Math.min(clip?.end ?? seconds, seconds));
     return {
       id,
-      name: id === "title" && vwords.title ? vwords.title : label,
-      colour: TRACK_INFO[id][1],
+      name: label,
+      colour,
       start,
       end,
       fadeIn: clip && clip.in !== "none" && start > 0 ? clip.dur : 0,
       fadeOut: clip && clip.out !== "none" ? clip.dur : 0,
-      hidden: (vlook.hidden ?? []).includes(id as never),
+      hidden,
     };
   });
-  const editClip = (id: TrackLayer, change: Partial<LayerClip>) => {
+  const editClip = (id: TrackId, change: Partial<LayerClip>) => {
     const next = { ...(layerClip(id) ?? NEW_CLIP), ...change };
     if (next.end !== null && next.end >= seconds - 0.05) next.end = null;
-    editLook({ timeline: { ...vlook.timeline, [id]: next } });
+    if (id.startsWith("el:")) patchEl(id.slice(3), { clip: next });
+    else editLook({ timeline: { ...vlook.timeline, [id]: next } });
+  };
+  /** Back to being on screen all along. */
+  const clearClip = (id: TrackId) => {
+    if (id.startsWith("el:")) {
+      patchEl(id.slice(3), { clip: undefined });
+      return;
+    }
+    const { [id as TrackLayer]: _gone, ...rest } = vlook.timeline ?? {};
+    editLook({ timeline: Object.keys(rest).length ? rest : undefined });
   };
   const toggleHidden = (id: string) => {
+    if (id.startsWith("el:")) {
+      toggleNode(id);
+      return;
+    }
     const now = vlook.hidden ?? [];
     editLook({ hidden: (now.includes(id as never) ? now.filter((l) => l !== id) : [...now, id]) as Look["hidden"] });
   };
-  const activeTrack = layered ? trackOf(activeNode) : trackList.some(([id]) => id === pickedTrack) ? pickedTrack : null;
+  const activeTrack: TrackId | null = selEl
+    ? `el:${selEl}`
+    : layered
+      ? trackOf(activeNode)
+      : trackList.some(([id]) => id === pickedTrack)
+        ? pickedTrack
+        : null;
 
   // Elements: in design pixels of this shape of video, back to front.
   const DW = portrait ? 720 : 1280;
   const DH = portrait ? 1280 : 720;
   const elFont = family(vlook.khmerFont);
-  const allElements = vlook.elements ?? [];
+  // Focus List starts with its light and shade as elements; once changed, the look keeps its own list.
+  const allElements = elementsOf(vlook);
   elementsNow.current = allElements;
   const shownElements = allElements.filter((e) => e.layout === layout);
   const selElement = shownElements.find((e) => e.id === selEl) ?? null;
-  const setElements = (list: DesignElement[]) => editLook({ elements: list.length ? list : undefined });
+  // An empty list is kept for Focus List, so deleting its light and shade does not bring them back.
+  const setElements = (list: DesignElement[]) =>
+    editLook({ elements: list.length || vlook.design === "focus" || vlook.design === "glass" ? list : undefined });
   /** Puts an element in, or replaces the one with its id, with the latest list. */
   const upsert = (el: DesignElement) => {
     const list = elementsNow.current;
@@ -1442,7 +1788,8 @@ export const App = () => {
     let live = true;
     void Promise.all(
       need.map(async (id) => {
-        const blob = await storage.loadPicture(`el:${id}`);
+        const src = elementsNow.current.find((e) => e.id === id)?.src;
+        const blob = (await storage.loadPicture(`el:${id}`)) ?? (src ? await fetchBlob(src).catch(() => null) : null);
         return [id, blob ? await openPhoto(blob).catch(() => null) : null] as const;
       }),
     ).then((list) => {
@@ -1485,7 +1832,7 @@ export const App = () => {
       const nudge = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[
         event.key as "ArrowLeft"
       ];
-      if (nudge) {
+      if (nudge && !selElement.locked) {
         event.preventDefault();
         patchEl(selElement.id, { x: selElement.x + nudge[0], y: selElement.y + nudge[1] });
         return;
@@ -1514,23 +1861,48 @@ export const App = () => {
     const next = ({ v: "move", r: "rect", o: "ellipse", l: "line", t: "text" } as Record<string, Tool>)[key];
     if (next) setTool(next);
   };
-  /** Your elements, front first, as layers. */
-  const elementNodes: LayerNode[] = [...shownElements].reverse().map((e) => ({
+  /** An element as a layer. */
+  const elementNode = (e: DesignElement): LayerNode => ({
     id: `el:${e.id}`,
-    name: e.name,
+    name: e.id === vlook.motionMask?.id ? `${e.name} · Lights mask` : e.name,
     edit: e.name,
     kind: e.kind === "text" ? "text" : e.kind === "image" ? "image" : "shape",
     hide: `el:${e.id}`,
-  }));
+  });
+  /** Shapes that can be the floating lights' mask, and the one that is. */
+  const maskShapes = shownElements.filter((e) => e.kind !== "line" && e.kind !== "text");
+  const maskShape = maskShapes.find((e) => e.id === vlook.motionMask?.id) ?? null;
+  /** Your elements, front first, as layers. */
+  const elementNodes: LayerNode[] = [...shownElements].reverse().map(elementNode);
   /** A layer renamed in place in the layers panel: a song, the title, the line below it or an element. */
   const renameNode = (node: LayerNode, text: string) => {
     if (node.id.startsWith("song-")) {
       renameSong(node.id.slice(5), text);
-    } else if (node.id === "title") editWords({ title: text });
+    } else if (node.id === "title")
+      editWords(focusWide ? { title: text, accent: titleParts(vwords).amber } : { title: text });
+    else if (node.id === "accent") editWords({ title: titleParts(vwords).white, accent: text });
     else if (node.id === "credit") editWords({ subtitle: text });
+    else if (node.id === "eyebrow") editWords({ eyebrow: text });
     else if (node.id.startsWith("el:") && text.trim()) patchEl(node.id.slice(3), { name: text.trim() });
   };
   const hiddenElements = shownElements.filter((e) => e.hidden).map((e) => `el:${e.id}`);
+  const lockedElements = shownElements.filter((e) => e.locked).map((e) => `el:${e.id}`);
+  /**
+   * Locks or unlocks a layer: an element itself; a group of only elements (Light & shade) all its
+   * elements at once; any other layer or group of the template by its id in the look.
+   */
+  const lockNode = (node: LayerNode) => {
+    const ids = node.id.startsWith("el:") ? [node.id] : (node.children ?? []).map((c) => c.id);
+    if (ids.length && ids.every((id) => id.startsWith("el:"))) {
+      const els = shownElements.filter((e) => ids.includes(`el:${e.id}`));
+      const lock = !els.every((e) => e.locked);
+      setElements(elementsNow.current.map((e) => (els.includes(e) ? { ...e, locked: lock || undefined } : e)));
+      return;
+    }
+    const now = vlook.locked ?? [];
+    const next = now.includes(node.id) ? now.filter((id) => id !== node.id) : [...now, node.id];
+    editLook({ locked: next.length ? next : undefined });
+  };
   const selectNode = (node: LayerNode) => {
     if (node.id.startsWith("el:")) {
       setSelEl(node.id.slice(3));
@@ -1546,6 +1918,223 @@ export const App = () => {
     const now = vlook.hidden ?? [];
     const layer = id as NonNullable<Look["hidden"]>[number];
     editLook({ hidden: now.includes(layer) ? now.filter((l) => l !== layer) : [...now, layer] });
+  };
+  /** Focus List 16:9: its layers, front first. */
+  const focusWide = vlook.design === "focus" && layout === "landscape";
+  /** Focus List's title in its two parts, white and amber. */
+  const focusTitle = titleParts(vwords);
+  const focusNodes: LayerNode[] = [
+    {
+      id: "page",
+      name: "Focus List · 1920 × 1080",
+      kind: "frame",
+      children: [
+        ...[...shownElements]
+          .reverse()
+          .filter((e) => !e.behind)
+          .map(elementNode),
+        {
+          id: "words",
+          name: "Words",
+          kind: "group",
+          children: [
+            {
+              id: "eyebrow",
+              name: vwords.eyebrow || "Handwritten line",
+              kind: "text",
+              hide: "eyebrow",
+              edit: vwords.eyebrow,
+            },
+            {
+              id: "title",
+              name: focusTitle.white || "Title, white",
+              kind: "text",
+              hide: "title",
+              edit: focusTitle.white,
+            },
+            {
+              id: "accent",
+              name: focusTitle.amber || "Title, amber",
+              kind: "text",
+              hide: "accent",
+              edit: focusTitle.amber,
+            },
+            {
+              id: "credit",
+              name: vwords.subtitle || "Small line",
+              kind: "text",
+              hide: "credit",
+              edit: vwords.subtitle,
+            },
+          ],
+        },
+        {
+          id: "list",
+          name: "Song list",
+          kind: "group",
+          hide: "list",
+          children: songs.map((song, i): LayerNode => ({
+            id: `song-${song.id}`,
+            name: `${String(i + 1).padStart(2, "0")}. ${song.title}`,
+            kind: "text",
+            edit: song.title,
+          })),
+        },
+        {
+          id: "lights",
+          name: "Light & shade",
+          kind: "group",
+          children: [...shownElements]
+            .reverse()
+            .filter((e) => e.behind)
+            .map(elementNode),
+        },
+        { id: "photo", name: ownPhoto ? "Own photo" : "Photo", kind: "image", hide: "photo" },
+        { id: "background", name: "Background", kind: "image" },
+      ],
+    },
+  ];
+  /** Glass List 16:9: its layers, front first. */
+  const glassWide = vlook.design === "glass" && layout === "landscape";
+  const glassNodes: LayerNode[] = [
+    {
+      id: "page",
+      name: "Glass List · 1920 × 1080",
+      kind: "frame",
+      children: [
+        ...[...shownElements]
+          .reverse()
+          .filter((e) => !e.behind)
+          .map(elementNode),
+        {
+          id: "words",
+          name: "Words",
+          kind: "group",
+          children: [
+            { id: "title", name: vwords.title || "Title", kind: "text", hide: "title", edit: vwords.title },
+            {
+              id: "credit",
+              name: vwords.subtitle || "Line at the bottom",
+              kind: "text",
+              hide: "credit",
+              edit: vwords.subtitle,
+            },
+          ],
+        },
+        {
+          id: "list",
+          name: "Song list",
+          kind: "group",
+          hide: "list",
+          children: songs.map((song, i): LayerNode => ({
+            id: `song-${song.id}`,
+            name: `${String(i + 1).padStart(2, "0")}. ${song.title}`,
+            kind: "text",
+            edit: song.title,
+          })),
+        },
+        { id: "panel", name: "Glass panel", kind: "shape", hide: "panel" },
+        {
+          id: "lights",
+          name: "Light & shade",
+          kind: "group",
+          children: [...shownElements]
+            .reverse()
+            .filter((e) => e.behind)
+            .map(elementNode),
+        },
+        { id: "photo", name: ownPhoto ? "Own photo" : "Photo", kind: "image", hide: "photo" },
+        { id: "background", name: "Background", kind: "image" },
+      ],
+    },
+  ];
+  /** Glass List: where its title, bottom line and song list are, to pick and drag them in the preview. */
+  type GlassPart = "title" | "credit" | "list";
+  const glassBoxes = glassWide ? glassRects({ ...settings, look: vlook, words: vwords }, songs.length) : null;
+  const glassAt = (x: number, y: number): GlassPart | null =>
+    (["title", "credit", "list"] as const).find((id) => {
+      const r = glassBoxes?.[id];
+      return (
+        r && !vlook.hidden?.includes(id) && !isLocked(id) && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h
+      );
+    }) ?? null;
+  /** The Glass List part picked in Layers or the preview; the glass panel moves with its songs. */
+  const glassPicked: GlassPart | null = !glassWide
+    ? null
+    : activeNode === "panel"
+      ? "list"
+      : activeNode === "title" || activeNode === "credit" || activeNode === "list"
+        ? activeNode
+        : null;
+  const GLASS_NAMES: Record<GlassPart, string> = {
+    title: "Title",
+    credit: "Line at the bottom",
+    list: "Song list and glass",
+  };
+  const glassXY = (part: GlassPart) => [vtype[`${part}X`] ?? 0, vtype[`${part}Y`] ?? 0] as const;
+  /** The Glass List layer whose effects are shown: the one picked in Layers or the preview. */
+  const glassFxLayer: EffectLayer | null =
+    glassWide && (activeNode === "title" || activeNode === "list" || activeNode === "panel" || activeNode === "photo")
+      ? activeNode
+      : null;
+  /** Effects of a Glass List layer, as in Figma: drop shadow, inner shadow, blur. */
+  const glassEffectsGroup = (fxOf: EffectLayer) => (
+    <Group title="Effects">
+      <EffectsPanel
+        key={`glass-${fxOf}`}
+        id={`gfx-${fxOf}`}
+        effects={vlook.effects?.[fxOf] ?? GLASS_EFFECTS[fxOf]}
+        types={GLASS_FX_TYPES[fxOf]}
+        blurName={fxOf === "panel" ? "Background blur" : undefined}
+        onChange={(list) => editLook({ effects: { ...vlook.effects, [fxOf]: list } })}
+      />
+      <p className="hint small">
+        {fxOf === "list"
+          ? "On the song names. "
+          : fxOf === "panel"
+            ? "Background blur: how frosted the glass is. "
+            : ""}
+        Sizes are in the 1280 × 720 design, as in Figma.
+      </p>
+      <button type="button" onClick={() => editLook({ effects: { ...vlook.effects, [fxOf]: GLASS_EFFECTS[fxOf] } })}>
+        Reset this layer to design
+      </button>
+    </Group>
+  );
+  /** Transform, as in a design tool: where a part of Glass List is, moved from its place in the design. */
+  const glassTransform = (part: GlassPart) => {
+    const [x, y] = glassXY(part);
+    return (
+      <Group title="Transform">
+        <p className="hint small">
+          {GLASS_NAMES[part]}: moved from its place in the design, in the 1280 × 720 design. You can also drag it in the
+          preview.
+        </p>
+        <div className="pair">
+          <NumberField
+            id={`move-${part}-x`}
+            icon="X"
+            label="Move right (+) or left (−)"
+            unit="px"
+            value={x}
+            onChange={(value) => editType({ [`${part}X`]: value })}
+          />
+          <NumberField
+            id={`move-${part}-y`}
+            icon="Y"
+            label="Move down (+) or up (−)"
+            unit="px"
+            value={y}
+            onChange={(value) => editType({ [`${part}Y`]: value })}
+          />
+        </div>
+        {(x !== 0 || y !== 0) && (
+          <button type="button" className="link" onClick={() => editType({ [`${part}X`]: 0, [`${part}Y`]: 0 })}>
+            Back to its place in the design
+          </button>
+        )}
+      </Group>
+    );
   };
   /** The layers of Play Card, front first, as a design tool lists them. */
   const layerNodes: LayerNode[] = [
@@ -1666,8 +2255,8 @@ export const App = () => {
    */
   const chooseTemplate = (template: Template, own: boolean) =>
     setSettings((s) => {
-      const from = designOf(s.look);
-      const to = designOf(template.look);
+      const from = keyOf(s.look);
+      const to = keyOf(template.look);
       const looks = { ...s.looks, [from]: s.look };
       const texts = { ...s.texts, [from]: s.words };
       return {
@@ -1675,23 +2264,35 @@ export const App = () => {
         looks,
         texts,
         look: own ? template.look : (looks[to] ?? template.look),
-        words: texts[to] ?? s.words,
+        // A built-in template opens the first time with its own words, if it has any.
+        words: texts[to] ?? (template.words && !own ? { ...s.words, ...template.words } : s.words),
       };
     });
+  /** Duplicated templates, as cards: each opens with its own look, words, songs and photo. */
+  const copyTemplates = (settings.copies ?? []).map((c): Template => {
+    const base = TEMPLATES.find((t) => designOf(t.look) === c.design);
+    return { name: c.name, look: { ...(base?.look ?? DEFAULTS.look), slot: c.id }, words: base?.words };
+  });
   const templateCard = (template: Template, own: boolean) => {
-    const d = designOf(template.look);
-    const here = d === design;
+    const d = keyOf(template.look);
+    const here = d === slot;
     const cardLook = own ? template.look : here ? settings.look : (settings.looks?.[d] ?? template.look);
-    const cardWords = here ? settings.words : (settings.texts?.[d] ?? settings.words);
-    const cardSongs = lists[d] ?? [];
+    const cardWords = here
+      ? settings.words
+      : (settings.texts?.[d] ?? (template.words && !own ? { ...settings.words, ...template.words } : settings.words));
+    // A template without songs still shows its design, with sample names.
+    const cardSongs = lists[d]?.length ? lists[d]! : sampleSongs(designAt(d));
     const cardPhoto = designPhotos[d] ?? photo;
+    const label = own ? template.name : nameOf(d);
+    const id = own ? `mine:${template.name}` : d;
     return (
-      <li key={template.name}>
+      <li key={id}>
         <button
           type="button"
           className="template"
           aria-pressed={own ? JSON.stringify(template.look) === JSON.stringify(look) : here}
           onClick={() => chooseTemplate(template, own)}
+          onDoubleClick={() => setRenaming(id)}
         >
           <span className="frame">
             {scene && cardSongs.length > 0 && cardPhoto && (
@@ -1705,21 +2306,192 @@ export const App = () => {
               <Icon name="check" />
             </span>
           </span>
-          <span className="label">{template.name}</span>
+          {renaming !== id && <span className="label">{label}</span>}
         </button>
-        {own && (
+        {renaming === id && (
+          <input
+            className="rename"
+            aria-label={`New name for ${label}`}
+            defaultValue={label}
+            autoFocus
+            onFocus={(event) => event.currentTarget.select()}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") event.currentTarget.blur();
+              if (event.key === "Escape") {
+                renameCancel.current = true;
+                event.currentTarget.blur();
+              }
+            }}
+            onBlur={(event) => {
+              if (!renameCancel.current) renameTemplate(template, own, event.currentTarget.value);
+              renameCancel.current = false;
+              setRenaming(null);
+            }}
+          />
+        )}
+        <span className="cardtools">
+          {!own && (
+            <button
+              type="button"
+              className="icon"
+              aria-label={`Duplicate ${label}`}
+              title="Duplicate"
+              onClick={() => void duplicateTemplate(d)}
+            >
+              <Icon name="copy" />
+            </button>
+          )}
           <button
             type="button"
             className="icon"
-            aria-label={`Delete ${template.name}`}
-            onClick={() => deleteTemplate(template)}
+            aria-label={`Rename ${label}`}
+            title="Rename"
+            onClick={() => setRenaming(id)}
           >
-            <Icon name="remove" />
+            <Icon name="edit" />
           </button>
-        )}
+          {(own || template.look.slot) && (
+            <button
+              type="button"
+              className="icon danger"
+              aria-label={`Delete ${label}`}
+              title="Delete"
+              onClick={() => (own ? deleteTemplate(template) : deleteCopy(d))}
+            >
+              <Icon name="remove" />
+            </button>
+          )}
+        </span>
       </li>
     );
   };
+
+  /** Groups of only elements are locked when all of theirs are; template layers by the look. */
+  const groupsLocked = (nodes: LayerNode[]): string[] =>
+    nodes.flatMap((n) => {
+      const kids = n.children ?? [];
+      const mine = kids.length && n.kind !== "frame" && kids.every((c) => lockedElements.includes(c.id)) ? [n.id] : [];
+      return [...mine, ...groupsLocked(kids)];
+    });
+  const lockedKeys = [
+    ...lockedElements,
+    ...(vlook.locked ?? []),
+    ...groupsLocked(layered ? layerNodes : focusWide ? focusNodes : glassWide ? glassNodes : []),
+  ];
+  /** A template layer locked by itself or with a group it is in. */
+  const isLocked = (id: string) => {
+    const list = vlook.locked ?? [];
+    const walk = (nodes: LayerNode[], up: boolean): boolean | null => {
+      for (const n of nodes) {
+        const shut = up || list.includes(n.id);
+        if (n.id === id) return shut;
+        const deeper = walk(n.children ?? [], shut);
+        if (deeper !== null) return deeper;
+      }
+      return null;
+    };
+    return walk(layered ? layerNodes : focusWide ? focusNodes : glassWide ? glassNodes : [], false) ?? false;
+  };
+  /** When the picked track's layer is on screen and how it comes and goes, under its settings. */
+  const animationGroup = activeTrack && (
+    <Group title="Animation">
+      <div className="anim">
+        <p className="hint small">
+          When {trackName(activeTrack).toLowerCase()} is on screen, and how it comes and goes. Drag its clip on the
+          timeline below, too.
+        </p>
+        <div className="pair">
+          <label className="field" htmlFor="anim-in">
+            <span>Comes in</span>
+            <select
+              id="anim-in"
+              value={layerClip(activeTrack)?.in ?? "none"}
+              onChange={(event) => editClip(activeTrack, { in: event.target.value as ClipMotion })}
+            >
+              {CLIP_MOTIONS.map(([id, name]) => (
+                <option key={id} value={id}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field" htmlFor="anim-out">
+            <span>Goes out</span>
+            <select
+              id="anim-out"
+              value={layerClip(activeTrack)?.out ?? "none"}
+              onChange={(event) => editClip(activeTrack, { out: event.target.value as ClipMotion })}
+            >
+              {CLIP_MOTIONS.map(([id, name]) => (
+                <option key={id} value={id}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <div className="pair three">
+          <NumberField
+            id="anim-start"
+            label="Starts at"
+            unit="s"
+            min={0}
+            max={Math.max(0, Math.floor(seconds - 0.5))}
+            step={0.1}
+            value={tracks.find((t) => t.id === activeTrack)?.start ?? 0}
+            onChange={(start) => {
+              const end = tracks.find((t) => t.id === activeTrack)?.end ?? seconds;
+              editClip(activeTrack, { start: Math.min(start, end - 0.5) });
+            }}
+          />
+          <NumberField
+            id="anim-end"
+            label="Ends at"
+            unit="s"
+            min={0.5}
+            max={Math.ceil(seconds * 10) / 10}
+            step={0.1}
+            value={Math.round((tracks.find((t) => t.id === activeTrack)?.end ?? seconds) * 10) / 10}
+            onChange={(end) => {
+              const start = tracks.find((t) => t.id === activeTrack)?.start ?? 0;
+              editClip(activeTrack, { end: Math.max(end, start + 0.5) });
+            }}
+          />
+          <NumberField
+            id="anim-dur"
+            label="Animation"
+            unit="s"
+            min={0.1}
+            max={5}
+            step={0.1}
+            value={layerClip(activeTrack)?.dur ?? NEW_CLIP.dur}
+            onChange={(dur) => editClip(activeTrack, { dur })}
+          />
+        </div>
+        <div className="anim-actions">
+          {!layered && !selElement && (
+            <button type="button" onClick={() => setPickedTrack(null)}>
+              Done
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              player.seek(Math.round((tracks.find((t) => t.id === activeTrack)?.start ?? 0) * FPS));
+              if (!playing) player.toggle();
+            }}
+          >
+            Play from its start
+          </button>
+          {layerClip(activeTrack) && (
+            <button type="button" onClick={() => clearClip(activeTrack)}>
+              Always on
+            </button>
+          )}
+        </div>
+      </div>
+    </Group>
+  );
 
   return (
     <div
@@ -1786,20 +2558,21 @@ export const App = () => {
               <>
                 <section className="shelf" aria-labelledby="built-in">
                   <h2 id="built-in">
-                    Templates <small>{TEMPLATES.length}</small>
+                    Templates <small>{TEMPLATES.length + copyTemplates.length}</small>
                   </h2>
-                  <ul className="templates">{TEMPLATES.map((t) => templateCard(t, false))}</ul>
+                  <ul className="templates">{[...TEMPLATES, ...copyTemplates].map((t) => templateCard(t, false))}</ul>
                   <p className="hint small">
-                    Each template keeps its own photo, words, songs and changes; changing one never changes another.{" "}
+                    Each template keeps its own photo, words, songs and changes; changing one never changes another.
+                    Point at one to duplicate or rename it.{" "}
                     <button
                       type="button"
                       className="link"
                       onClick={() => {
                         const base = TEMPLATES.find((t) => designOf(t.look) === design);
-                        if (base) setSettings((s) => ({ ...s, look: base.look }));
+                        if (base) setSettings((s) => ({ ...s, look: { ...base.look, slot: s.look.slot } }));
                       }}
                     >
-                      Reset {designName(design)} to its first design
+                      Reset {nameOf(slot)} to its first design
                     </button>
                   </p>
                 </section>
@@ -1848,8 +2621,44 @@ export const App = () => {
                   hidden={[...(vlook.hidden ?? []), ...hiddenElements]}
                   onSelect={selectNode}
                   onToggle={toggleNode}
+                  locked={lockedKeys}
+                  onLock={lockNode}
                   onRename={renameNode}
                   onHover={(node) => setHoverLayer(node ? (node.id === "credit" ? "credit" : selOf(node.id)) : null)}
+                />
+              ) : focusWide ? (
+                <LayerTree
+                  nodes={focusNodes}
+                  active={selEl ? `el:${selEl}` : activeNode}
+                  hidden={[...(vlook.hidden ?? []), ...hiddenElements]}
+                  onSelect={(node) => {
+                    selectNode(node);
+                    // Words and song names are changed in the Text tab.
+                    if (["eyebrow", "title", "accent", "credit"].includes(node.id) || node.id.startsWith("song-"))
+                      setTab("Text");
+                    else if (!node.id.startsWith("el:")) setTab("Design");
+                  }}
+                  onToggle={toggleNode}
+                  locked={lockedKeys}
+                  onLock={lockNode}
+                  onRename={renameNode}
+                  onHover={(node) => setHoverEl(node?.id.startsWith("el:") ? node.id.slice(3) : null)}
+                />
+              ) : glassWide ? (
+                <LayerTree
+                  nodes={glassNodes}
+                  active={selEl ? `el:${selEl}` : activeNode}
+                  hidden={[...(vlook.hidden ?? []), ...hiddenElements]}
+                  onSelect={(node) => {
+                    selectNode(node);
+                    if (["title", "credit"].includes(node.id) || node.id.startsWith("song-")) setTab("Text");
+                    else if (!node.id.startsWith("el:")) setTab("Design");
+                  }}
+                  onToggle={toggleNode}
+                  locked={lockedKeys}
+                  onLock={lockNode}
+                  onRename={renameNode}
+                  onHover={(node) => setHoverEl(node?.id.startsWith("el:") ? node.id.slice(3) : null)}
                 />
               ) : shownElements.length ? (
                 <LayerTree
@@ -1858,13 +2667,15 @@ export const App = () => {
                   hidden={hiddenElements}
                   onSelect={selectNode}
                   onToggle={toggleNode}
+                  locked={lockedKeys}
+                  onLock={lockNode}
                   onRename={renameNode}
                   onHover={(node) => setHoverEl(node?.id.startsWith("el:") ? node.id.slice(3) : null)}
                 />
               ) : (
                 <p className="empty">
-                  Layers are for the Play Card template in YouTube 16:9. Choose it in Templates to edit it layer by
-                  layer, as in Figma.
+                  Layers are for the Play Card, Focus List and Glass List templates in YouTube 16:9. Choose one in
+                  Templates to edit it layer by layer, as in Figma.
                 </p>
               ))}
 
@@ -1889,8 +2700,8 @@ export const App = () => {
                       {adding
                         ? "Long songs take a few seconds"
                         : demo
-                          ? "MP3, M4A · replaces the demo music"
-                          : "MP3, M4A · files or a link"}
+                          ? "MP3, M4A, MP4 · replaces the demo music"
+                          : "MP3, M4A, MP4 files"}
                     </small>
                   </span>
                 </button>
@@ -1907,24 +2718,81 @@ export const App = () => {
                       <option value="">Choose a template…</option>
                       {copyFrom.map((d) => (
                         <option key={d} value={d}>
-                          {designName(d)} · {(lists[d] ?? []).length} songs
+                          {nameOf(d)} · {(lists[d] ?? []).length} songs
                         </option>
                       ))}
                     </select>
                   </label>
                 )}
                 {songs.length === 0 && <p className="empty">No songs yet. Add a few to start your playlist video.</p>}
-                <ol className={`songs${songDrag?.moved ? " sorting" : ""}`} ref={songList}>
+                {songs.length > 0 &&
+                  (ticked ? (
+                    <div className="songpick" role="toolbar" aria-label="Selected songs">
+                      <label className="pickall">
+                        <input
+                          type="checkbox"
+                          aria-label="Select all songs"
+                          checked={ticked.size === songs.length}
+                          ref={(box) => {
+                            if (box) box.indeterminate = ticked.size > 0 && ticked.size < songs.length;
+                          }}
+                          onChange={() =>
+                            setTicked(ticked.size === songs.length ? new Set() : new Set(songs.map((s) => s.id)))
+                          }
+                        />
+                        <span>{ticked.size ? `${ticked.size} selected` : "Select all"}</span>
+                      </label>
+                      <button type="button" className="danger" disabled={!ticked.size} onClick={removeTicked}>
+                        Delete{ticked.size ? ` ${ticked.size}` : ""}
+                      </button>
+                      <button type="button" onClick={() => setTicked(null)}>
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="songpick">
+                      <button
+                        type="button"
+                        className="link"
+                        title="Tick songs to delete several at once. Shift-click ticks every song between."
+                        onClick={() => {
+                          lastTick.current = null;
+                          setTicked(new Set());
+                        }}
+                      >
+                        Select songs
+                      </button>
+                    </div>
+                  ))}
+                <ol className={`songs${songDrag?.moved ? " sorting" : ""}${ticked ? " picking" : ""}`} ref={songList}>
                   {songs.map((song, i) => (
                     <li
                       key={song.id}
-                      className={`${i === current ? "on" : ""}${songDrag?.moved && songDrag.from === i ? " dragging" : ""}`}
+                      className={`${i === current ? "on" : ""}${songDrag?.moved && songDrag.from === i ? " dragging" : ""}${ticked?.has(song.id) ? " ticked" : ""}`}
+                      onClick={(event) => {
+                        // In select mode a click on the row ticks it; its name and buttons work as usual.
+                        if (!ticked || (event.target as Element).closest("input, button, label")) return;
+                        tick(i, event.shiftKey);
+                      }}
                       style={shiftOf(i) ? { transform: `translateY(${shiftOf(i)}px)` } : undefined}
                       onPointerDown={(event) => startSongDrag(event, i)}
                       onPointerMove={dragSong}
                       onPointerUp={endSongDrag}
                       onPointerCancel={() => setSongDrag(null)}
                     >
+                      {ticked && (
+                        <input
+                          type="checkbox"
+                          className="pick"
+                          aria-label={`Select ${song.title}`}
+                          checked={ticked.has(song.id)}
+                          onChange={() => undefined}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            tick(i, event.shiftKey);
+                          }}
+                        />
+                      )}
                       <span className="grip" title="Drag up or down to move this song" aria-hidden="true">
                         <svg viewBox="0 0 10 16">
                           <circle cx="3" cy="3" r="1.3" />
@@ -2039,7 +2907,18 @@ export const App = () => {
           </footer>
         </aside>
 
-        <section className={`stage ${layout}`} aria-label="Preview">
+        <section
+          className={`stage ${layout}`}
+          aria-label="Preview"
+          onPointerDown={(event) => {
+            // As in Figma: a click on the empty space round the video lets go of the selected layer.
+            const target = event.target as HTMLElement;
+            if (target.closest(".sheet, button, input, select, label, .toolbar, .el-overlay")) return;
+            if (!selEl && activeNode === "page") return;
+            setSelEl(null);
+            pick("page");
+          }}
+        >
           <div className="screen">
             <div className="frame">
               <div className="framename">
@@ -2096,8 +2975,24 @@ export const App = () => {
                       elDrag.current = { mode: "create", id: el.id, x: p.x, y: p.y, orig: el, moved: false };
                       return;
                     }
-                    // Your elements are on top of everything: they are picked first.
-                    const hitEl = elementAt(shownElements, p.x, p.y, 4 * p.per);
+                    // Your elements on top of everything are picked first; those behind the words
+                    // only where no layer of the template is.
+                    const hitEl =
+                      elementAt(
+                        shownElements.filter((e) => !e.behind && !e.locked),
+                        p.x,
+                        p.y,
+                        4 * p.per,
+                      ) ??
+                      ((layered && layerAt(event.currentTarget, event.clientX, event.clientY)) ||
+                      (glassWide && glassAt(p.x, p.y))
+                        ? null
+                        : elementAt(
+                            shownElements.filter((e) => e.behind && !e.locked),
+                            p.x,
+                            p.y,
+                            4 * p.per,
+                          ));
                     if (hitEl) {
                       capture(event);
                       setSelEl(hitEl.id);
@@ -2106,9 +3001,22 @@ export const App = () => {
                       return;
                     }
                     setSelEl(null);
+                    // Glass List: the title, the bottom line and the song list are picked and dragged.
+                    if (glassWide) {
+                      const hit = glassAt(p.x, p.y);
+                      pick(hit ?? "page");
+                      if (hit) {
+                        capture(event);
+                        const [cx, cy] = glassXY(hit);
+                        textDrag.current = { which: hit, x: event.clientX, y: event.clientY, cx, cy };
+                        return;
+                      }
+                    }
                     // Play Card 16:9: a click selects the layer; only the photo card drags its photo.
                     if (layered) {
-                      const hit = layerAt(event.currentTarget, event.clientX, event.clientY);
+                      const at = layerAt(event.currentTarget, event.clientX, event.clientY);
+                      // A locked layer is not picked in the preview.
+                      const hit = at && isLocked(at) ? null : at;
                       pick(hit ?? "page");
                       // The title and the line below the name are dragged to where you want them.
                       if (hit === "credit" || hit === "title" || hit === "list") {
@@ -2124,10 +3032,16 @@ export const App = () => {
                       }
                       if (hit !== "photo") return;
                     }
+                    // A locked photo stays where it is.
+                    if (isLocked("photo")) return;
                     capture(event);
                     drag.current = { x: event.clientX, y: event.clientY };
                   }}
-                  onPointerLeave={() => !drag.current && setHoverLayer(null)}
+                  onPointerLeave={() => {
+                    // Leaving the video lets go of the outline of what was under the mouse.
+                    if (!elDrag.current) setHoverEl(null);
+                    if (!drag.current) setHoverLayer(null);
+                  }}
                   onPointerMove={(event) => {
                     if (elDrag.current) {
                       dragElement(event.clientX, event.clientY, event.shiftKey);
@@ -2135,7 +3049,24 @@ export const App = () => {
                     }
                     if (tool === "move" && shownElements.length) {
                       const p = designPoint(event.clientX, event.clientY);
-                      const over = elementAt(shownElements, p.x, p.y, 4 * p.per)?.id ?? null;
+                      // The same layers a click would pick: locked ones never.
+                      const over =
+                        elementAt(
+                          shownElements.filter((e) => !e.locked && !e.behind),
+                          p.x,
+                          p.y,
+                          4 * p.per,
+                        )?.id ??
+                        ((layered && layerAt(event.currentTarget, event.clientX, event.clientY)) ||
+                        (glassWide && glassAt(p.x, p.y))
+                          ? null
+                          : elementAt(
+                              shownElements.filter((e) => !e.locked && e.behind),
+                              p.x,
+                              p.y,
+                              4 * p.per,
+                            )?.id) ??
+                        null;
                       if (over !== hoverEl) setHoverEl(over);
                       if (over) return;
                     }
@@ -2156,6 +3087,10 @@ export const App = () => {
                     }
                     if (layered && !drag.current)
                       setHoverLayer(layerAt(event.currentTarget, event.clientX, event.clientY));
+                    if (glassWide && !drag.current) {
+                      const p = designPoint(event.clientX, event.clientY);
+                      setHoverLayer(glassAt(p.x, p.y));
+                    }
                     const last = drag.current;
                     if (!last || !shownPhoto) return;
                     const rect = event.currentTarget.getBoundingClientRect();
@@ -2198,7 +3133,7 @@ export const App = () => {
                         .map((e) => <i key={e.id} className="el-hover" style={elStyle(e)} />)}
                     {selElement && (
                       <div className={`el-box${selElement.kind === "line" ? " line" : ""}`} style={elStyle(selElement)}>
-                        {handlesOf(selElement).map((h) => (
+                        {(selElement.locked ? [] : handlesOf(selElement)).map((h) => (
                           <span
                             key={h}
                             className={`el-handle ${h}`}
@@ -2251,6 +3186,20 @@ export const App = () => {
                           </span>
                         </i>
                       )
+                    )}
+                  </div>
+                )}
+                {glassBoxes && (
+                  <div className="selection" aria-hidden="true">
+                    {(hoverLayer === "title" || hoverLayer === "credit" || hoverLayer === "list") &&
+                      hoverLayer !== glassPicked &&
+                      glassBoxes[hoverLayer] && <i className="hover" style={designPercent(glassBoxes[hoverLayer]!)} />}
+                    {glassPicked && glassBoxes[glassPicked] && (
+                      <i className="picked" style={designPercent(glassBoxes[glassPicked]!)}>
+                        <span>
+                          {GLASS_NAMES[glassPicked]} · X {glassXY(glassPicked)[0]} Y {glassXY(glassPicked)[1]}
+                        </span>
+                      </i>
                     )}
                   </div>
                 )}
@@ -2372,7 +3321,11 @@ export const App = () => {
               tracks={tracks}
               picked={activeTrack}
               onPick={(id) => {
-                if (layered) pick(id);
+                if (id.startsWith("el:")) {
+                  setSelEl(id.slice(3));
+                  setTab("Design");
+                  setTimeout(() => document.getElementById("anim-in")?.scrollIntoView({ block: "center" }), 60);
+                } else if (layered) pick(id as TrackLayer);
                 else {
                   setPickedTrack(id);
                   setTab("Design");
@@ -2426,13 +3379,33 @@ export const App = () => {
                 {/* Play Card shows only the texts it draws; other templates show all of them. */}
                 <Group title="Headline">
                   <div className={play && !portrait ? "textxy" : "textone"}>
-                    <TextRow
-                      id="title"
-                      icon="T"
-                      label="Artist or playlist name"
-                      value={vwords.title}
-                      onChange={(title) => editWords({ title })}
-                    />
+                    {focusWide ? (
+                      <>
+                        <TextRow
+                          id="title"
+                          icon="T"
+                          label="Title, white part"
+                          value={focusTitle.white}
+                          onChange={(title) => editWords({ title, accent: focusTitle.amber })}
+                        />
+                        <TextRow
+                          id="title-accent"
+                          icon="T"
+                          color="#ffa51f"
+                          label="Title, amber part"
+                          value={focusTitle.amber}
+                          onChange={(accent) => editWords({ title: focusTitle.white, accent })}
+                        />
+                      </>
+                    ) : (
+                      <TextRow
+                        id="title"
+                        icon="T"
+                        label="Artist or playlist name"
+                        value={vwords.title}
+                        onChange={(title) => editWords({ title })}
+                      />
+                    )}
                     {play && !portrait && (
                       <>
                         <NumberField
@@ -2459,7 +3432,7 @@ export const App = () => {
                       <TextRow
                         id="subtitle"
                         icon="t"
-                        label="Line below the name"
+                        label={glassWide ? "Line at the bottom" : "Line below the name"}
                         value={vwords.subtitle}
                         onChange={(subtitle) => editWords({ subtitle })}
                       />
@@ -2485,7 +3458,7 @@ export const App = () => {
                       )}
                     </div>
                   )}
-                  {!play && (
+                  {!play && !glassWide && (
                     <TextRow
                       id="eyebrow"
                       icon="t"
@@ -2501,7 +3474,9 @@ export const App = () => {
                       <TextRow
                         id="now"
                         icon="▶"
-                        label="Label on the playing song"
+                        label={
+                          glassWide ? "Label on the playing song (leave empty for none)" : "Label on the playing song"
+                        }
                         value={vwords.nowPlaying}
                         onChange={(nowPlaying) => editWords({ nowPlaying })}
                       />
@@ -2526,7 +3501,7 @@ export const App = () => {
                         </>
                       )}
                     </div>
-                    {!play && (
+                    {!play && !glassWide && (
                       <TextRow
                         id="list"
                         icon="≡"
@@ -2537,7 +3512,7 @@ export const App = () => {
                     )}
                   </Group>
                 )}
-                {!play && (
+                {!play && !glassWide && (
                   <Group title="Above the bars">
                     <TextRow
                       id="left"
@@ -2555,9 +3530,25 @@ export const App = () => {
                     />
                   </Group>
                 )}
-                {play && (
+                {(play || focusWide || glassWide) && (
                   <Group title="Typography">
-                    <Options name="text-layer" label="Text" value={layer} options={TEXT_LAYERS} onChange={setLayer} />
+                    <Options
+                      name="text-layer"
+                      label="Text"
+                      value={layer}
+                      options={
+                        focusWide || glassWide
+                          ? TEXT_LAYERS.map(
+                              ([id, name]) =>
+                                [
+                                  id,
+                                  id === "credit" ? (glassWide ? "Line at the bottom" : "Small line") : name,
+                                ] as const,
+                            )
+                          : TEXT_LAYERS
+                      }
+                      onChange={setLayer}
+                    />
                     <datalist id="font-names">
                       {fontNames.map((name) => (
                         <option key={name} value={name} />
@@ -2568,7 +3559,17 @@ export const App = () => {
                       icon="Aa"
                       label="Font"
                       list="font-names"
-                      placeholder={vlook.khmerFont === "noto" ? "Noto Sans Khmer" : "Kantumruy Pro"}
+                      placeholder={
+                        focusWide
+                          ? layer === "credit"
+                            ? "Vast Shadow"
+                            : "Tilt Warp"
+                          : glassWide && layer === "credit"
+                            ? "Inter"
+                            : vlook.khmerFont === "noto"
+                              ? "Noto Sans Khmer"
+                              : "Kantumruy Pro"
+                      }
                       value={vstyle.font}
                       onChange={(font) => editStyle({ font })}
                     />
@@ -2585,12 +3586,21 @@ export const App = () => {
                       <NumberField
                         id="layer-size"
                         icon="T"
-                        label={layer === "title" ? "Size (largest; shrinks to fit)" : "Size"}
+                        label={
+                          layer === "title" && !focusWide
+                            ? glassWide
+                              ? vstyle.fit === false
+                                ? "Size"
+                                : "Size (the title fits the glass width; type a size to use it)"
+                              : "Size (largest; shrinks to fit)"
+                            : "Size"
+                        }
                         unit="px"
                         min={6}
                         max={200}
                         value={vstyle.size}
-                        onChange={(size) => editStyle({ size })}
+                        // Glass List: typing a size means the title uses it, not the glass width.
+                        onChange={(size) => editStyle(glassWide && layer === "title" ? { size, fit: false } : { size })}
                       />
                       <NumberField
                         id="layer-spacing"
@@ -2615,6 +3625,75 @@ export const App = () => {
                         />
                       )}
                     </div>
+                    {glassWide && layer === "title" && (
+                      <Options
+                        name="title-fit"
+                        label="Title width"
+                        value={vstyle.fit === false ? "size" : "fit"}
+                        options={[
+                          ["fit", "Fit the glass width"],
+                          ["size", "Use the size"],
+                        ]}
+                        onChange={(value) => editStyle({ fit: value === "fit" })}
+                      />
+                    )}
+                    <fieldset className="options casebar">
+                      <legend>Case</legend>
+                      <div>
+                        {CASES.map(([value, text, hint]) => (
+                          <label key={value} title={hint}>
+                            <input
+                              type="radio"
+                              name="text-case"
+                              aria-label={hint}
+                              checked={(vstyle.case ?? (play && layer === "credit" ? "upper" : "none")) === value}
+                              onChange={() => editStyle({ case: value })}
+                            />
+                            <span>{text}</span>
+                          </label>
+                        ))}
+                      </div>
+                    </fieldset>
+                    {glassWide && (
+                      <>
+                        <div className="subhead">
+                          <span>Colour</span>
+                        </div>
+                        <div className="fillrow strokerow">
+                          <label
+                            className="chip picker"
+                            title="Pick the colour of the letters"
+                            style={{
+                              background: vstyle.color ?? "#ffffff",
+                              opacity: 0.35 + (vstyle.opacity ?? 1) * 0.65,
+                            }}
+                          >
+                            <input
+                              type="color"
+                              aria-label="Colour of the letters"
+                              value={vstyle.color ?? "#ffffff"}
+                              onChange={(event) => editStyle({ color: event.target.value })}
+                            />
+                          </label>
+                          <HexInput
+                            id="layer-colour"
+                            label="Colour code of the letters"
+                            value={vstyle.color ?? "#ffffff"}
+                            onChange={(color) => editStyle({ color })}
+                          />
+                          <NumberField
+                            id="layer-opacity"
+                            label="Opacity of the letters"
+                            icon="◐"
+                            unit="%"
+                            min={0}
+                            max={100}
+                            value={Math.round((vstyle.opacity ?? 1) * 100)}
+                            onChange={(opacity) => editStyle({ opacity: Math.max(0, Math.min(100, opacity)) / 100 })}
+                          />
+                        </div>
+                      </>
+                    )}
                     <div className="subhead">
                       <span>Stroke</span>
                       <button
@@ -2710,15 +3789,17 @@ export const App = () => {
                         type="button"
                         className="link"
                         title="Sizes are in the 1280 × 720 design."
-                        onClick={() => editLook({ type: PLAY_TYPE })}
+                        onClick={() => editLook({ type: focusWide ? FOCUS_TYPE : glassWide ? GLASS_TYPE : PLAY_TYPE })}
                       >
                         Reset to design
                       </button>
                     </div>
                   </Group>
                 )}
+                {glassWide && glassTransform(layer)}
+                {glassWide && layer !== "credit" && glassEffectsGroup(layer)}
                 {/* Play Card sets its fonts in Typography, so the font is chosen in one place only. */}
-                {vlook.design !== "play" && (
+                {!play && !focusWide && !glassWide && (
                   <Group title="Font">
                     <Options
                       name="khmer"
@@ -2752,6 +3833,7 @@ export const App = () => {
                 onClose={() => setSelEl(null)}
               />
             )}
+            {tab === "Design" && selElement && animationGroup}
             {tab === "Audio" && audioSong && (
               <AudioPanel
                 song={audioSong}
@@ -2765,6 +3847,8 @@ export const App = () => {
             {tab === "Design" && !selElement && (
               <>
                 {scopeBar}
+                {glassPicked && glassTransform(glassPicked)}
+                {glassFxLayer && glassEffectsGroup(glassFxLayer)}
                 {layered && (
                   <div className="selhead">
                     <div className="selrow">
@@ -2812,7 +3896,7 @@ export const App = () => {
                           {ownSong && photos[ownSong.id]
                             ? ownSong.title
                             : ownPhoto
-                              ? `${designName(design)} only`
+                              ? `${nameOf(slot)} only`
                               : "Default"}
                         </small>
                       </span>
@@ -2868,12 +3952,18 @@ export const App = () => {
                     <p className="hint small">
                       {ownSong
                         ? "Replace gives only this song its own photo."
-                        : `Replace changes the photo of ${designName(design)} only. Drag the preview to move it.`}
+                        : `Replace changes the photo of ${nameOf(slot)} only. Drag the preview to move it.`}
                     </p>
                   </Group>
                 )}
                 {show(null) && (
                   <Group title="Colour">
+                    {glassWide && (
+                      <p className="hint small">
+                        Glass List: the listening progress (until you give it a colour of its own) and the floating
+                        lights. The glass and the moving bars are coloured in Glass colours below.
+                      </p>
+                    )}
                     <fieldset className="swatches">
                       <legend>Colour</legend>
                       <div>
@@ -3010,7 +4100,211 @@ export const App = () => {
                     </div>
                   </Group>
                 )}
-                {show(null) && (
+                {glassWide && (
+                  <Group title="Glass colours">
+                    {(
+                      [
+                        [
+                          "panel",
+                          "panelOpacity",
+                          "Glass panel",
+                          "A tint over the whole panel; 0 % keeps the glass clear.",
+                        ],
+                        ["card", "cardOpacity", "Song cards", "The cards of the songs, over the blurred photo."],
+                        [
+                          "playing",
+                          "playingOpacity",
+                          "Song playing",
+                          "The card of the song playing, lighter than the others.",
+                        ],
+                        [
+                          "bars",
+                          "barsOpacity",
+                          "Moving bars",
+                          "The bars that move on the song playing, in place of its number.",
+                        ],
+                        [
+                          "progress",
+                          "progressOpacity",
+                          "Listening progress",
+                          "The light that fills the song playing as it plays; its gradient follows Colour until you change it.",
+                        ],
+                      ] as const
+                    ).map(([key, alpha, name, hint]) => {
+                      const colours = { ...GLASS_COLORS, ...vlook.glassColors };
+                      // A colour picked while it is not seen at all (0 %) is shown at 20 %.
+                      const edit = (change: Partial<typeof GLASS_COLORS>) =>
+                        editLook({
+                          glassColors: {
+                            ...vlook.glassColors,
+                            ...(key in change && colours[alpha] === 0 ? { [alpha]: 0.2 } : {}),
+                            ...change,
+                          },
+                        });
+                      // The listening progress is a gradient unless you make it solid, in the colour of Colour
+                      // until you change its gradient.
+                      const progress = key === "progress";
+                      // Soft and Glow are one colour; Line and Fill can be a gradient.
+                      const oneColour =
+                        progress && (colours.progressStyle === "soft" || colours.progressStyle === "glow");
+                      // None: the progress is not shown, so it has nothing more to set.
+                      const off = progress && colours.progressStyle === "none";
+                      const glassTheme = themeOf(vlook);
+                      const gradient = oneColour
+                        ? undefined
+                        : (vlook.glassGradients?.[key] ??
+                          (progress && !colours.progressSolid
+                            ? colours.progressStyle === "line"
+                              ? lineGradient(glassTheme)
+                              : progressGradient(glassTheme)
+                            : key === "bars" && !colours.barsSolid
+                              ? BARS_GRADIENT
+                              : undefined));
+                      // The progress follows Colour until you pick a colour of its own.
+                      const solidColour = progress && !colours.progressSolid ? glassTheme.glow : colours[key];
+                      const setSolid = (hex: string) =>
+                        edit(progress ? { progress: hex, progressSolid: true } : { [key]: hex });
+                      // A gradient picked while the colour is not seen at all (0 %) is shown at 20 %.
+                      const editGradient = (next: Gradient | undefined) =>
+                        editLook({
+                          glassGradients: { ...vlook.glassGradients, [key]: next },
+                          ...(next && colours[alpha] === 0
+                            ? { glassColors: { ...vlook.glassColors, [alpha]: 0.2 } }
+                            : {}),
+                        });
+                      return (
+                        <div key={key} className="glasscolour">
+                          <span className="small" title={hint}>
+                            {name}
+                          </span>
+                          {progress && (
+                            <Options
+                              name="glass-progress-style"
+                              label="Style"
+                              value={colours.progressStyle}
+                              options={[
+                                ["none", "None"],
+                                ["line", "Line"],
+                                ["fill", "Fill"],
+                                ["soft", "Soft"],
+                                ["glow", "Glow"],
+                              ]}
+                              onChange={(progressStyle) => edit({ progressStyle })}
+                            />
+                          )}
+                          {!oneColour && !off && (
+                            <Options
+                              name={`glass-${key}-kind`}
+                              label="Fill"
+                              value={gradient ? "gradient" : "solid"}
+                              options={[
+                                ["solid", "Solid"],
+                                ["gradient", "Gradient"],
+                              ]}
+                              onChange={(kind) =>
+                                progress
+                                  ? edit({ progressSolid: kind === "solid" })
+                                  : key === "bars"
+                                    ? edit({ barsSolid: kind === "solid" })
+                                    : editGradient(
+                                        kind === "gradient" ? (gradient ?? glassGradientFrom(colours[key])) : undefined,
+                                      )
+                              }
+                            />
+                          )}
+                          {!off &&
+                            (gradient ? (
+                              <>
+                                <GradientEditor id={`glass-${key}-gradient`} value={gradient} onChange={editGradient} />
+                                <NumberField
+                                  id={`glass-${key}-opacity`}
+                                  label={`Opacity: ${name}`}
+                                  icon="◐"
+                                  unit="%"
+                                  min={0}
+                                  max={100}
+                                  value={Math.round(colours[alpha] * 100)}
+                                  onChange={(value) => edit({ [alpha]: Math.max(0, Math.min(100, value)) / 100 })}
+                                />
+                              </>
+                            ) : (
+                              <div className="fillrow strokerow">
+                                <label
+                                  className="chip picker"
+                                  title={`Pick the colour: ${name.toLowerCase()}`}
+                                  style={{ background: solidColour, opacity: 0.35 + colours[alpha] * 0.65 }}
+                                >
+                                  <input
+                                    type="color"
+                                    aria-label={`Colour: ${name}`}
+                                    value={solidColour}
+                                    onChange={(event) => setSolid(event.target.value)}
+                                  />
+                                </label>
+                                <HexInput
+                                  id={`glass-${key}`}
+                                  label={`Colour code: ${name}`}
+                                  value={solidColour}
+                                  onChange={setSolid}
+                                />
+                                <NumberField
+                                  id={`glass-${key}-opacity`}
+                                  label={`Opacity: ${name}`}
+                                  icon="◐"
+                                  unit="%"
+                                  min={0}
+                                  max={100}
+                                  value={Math.round(colours[alpha] * 100)}
+                                  onChange={(value) => edit({ [alpha]: Math.max(0, Math.min(100, value)) / 100 })}
+                                />
+                              </div>
+                            ))}
+                        </div>
+                      );
+                    })}
+                    {(vlook.glassColors || vlook.glassGradients) && (
+                      <button
+                        type="button"
+                        className="link"
+                        onClick={() => editLook({ glassColors: undefined, glassGradients: undefined })}
+                      >
+                        Back to the colours of the design
+                      </button>
+                    )}
+                  </Group>
+                )}
+                {glassWide && (
+                  <Group title="Auto layout">
+                    <div className="pair">
+                      <NumberField
+                        id="stack-pad"
+                        icon="▢"
+                        label="Padding around the songs"
+                        unit="px"
+                        min={0}
+                        max={80}
+                        value={vlook.stack?.pad ?? GLASS_STACK.pad}
+                        onChange={(pad) => editLook({ stack: { ...vlook.stack, pad } })}
+                      />
+                      <NumberField
+                        id="stack-gap"
+                        icon="↕"
+                        label="Gap between songs"
+                        unit="px"
+                        min={0}
+                        max={60}
+                        value={vlook.stack?.gap ?? GLASS_STACK.gap}
+                        onChange={(gap) => editLook({ stack: { ...vlook.stack, gap } })}
+                      />
+                    </div>
+                    <p className="hint small">
+                      The glass panel hugs its songs, as auto layout does in Figma: it grows and shrinks with the number
+                      of songs (up to 6 at once), the padding and the gap. Each song is as tall as the Song list size
+                      and line height in Text › Typography make it.
+                    </p>
+                  </Group>
+                )}
+                {show(null) && !focusWide && !glassWide && (
                   <Group title="Layout">
                     {!play && (
                       <Options
@@ -3178,111 +4472,7 @@ export const App = () => {
                     </button>
                   </Group>
                 )}
-                {activeTrack && (
-                  <Group title="Animation">
-                    <div className="anim">
-                      <p className="hint small">
-                        When {trackName(activeTrack).toLowerCase()} is on screen, and how it comes and goes. Drag its
-                        clip on the timeline below, too.
-                      </p>
-                      <div className="pair">
-                        <label className="field" htmlFor="anim-in">
-                          <span>Comes in</span>
-                          <select
-                            id="anim-in"
-                            value={layerClip(activeTrack)?.in ?? "none"}
-                            onChange={(event) => editClip(activeTrack, { in: event.target.value as ClipMotion })}
-                          >
-                            {CLIP_MOTIONS.map(([id, name]) => (
-                              <option key={id} value={id}>
-                                {name}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                        <label className="field" htmlFor="anim-out">
-                          <span>Goes out</span>
-                          <select
-                            id="anim-out"
-                            value={layerClip(activeTrack)?.out ?? "none"}
-                            onChange={(event) => editClip(activeTrack, { out: event.target.value as ClipMotion })}
-                          >
-                            {CLIP_MOTIONS.map(([id, name]) => (
-                              <option key={id} value={id}>
-                                {name}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                      </div>
-                      <div className="pair three">
-                        <NumberField
-                          id="anim-start"
-                          label="Starts at"
-                          unit="s"
-                          min={0}
-                          max={Math.max(0, Math.floor(seconds - 0.5))}
-                          step={0.1}
-                          value={tracks.find((t) => t.id === activeTrack)?.start ?? 0}
-                          onChange={(start) => {
-                            const end = tracks.find((t) => t.id === activeTrack)?.end ?? seconds;
-                            editClip(activeTrack, { start: Math.min(start, end - 0.5) });
-                          }}
-                        />
-                        <NumberField
-                          id="anim-end"
-                          label="Ends at"
-                          unit="s"
-                          min={0.5}
-                          max={Math.ceil(seconds * 10) / 10}
-                          step={0.1}
-                          value={Math.round((tracks.find((t) => t.id === activeTrack)?.end ?? seconds) * 10) / 10}
-                          onChange={(end) => {
-                            const start = tracks.find((t) => t.id === activeTrack)?.start ?? 0;
-                            editClip(activeTrack, { end: Math.max(end, start + 0.5) });
-                          }}
-                        />
-                        <NumberField
-                          id="anim-dur"
-                          label="Animation"
-                          unit="s"
-                          min={0.1}
-                          max={5}
-                          step={0.1}
-                          value={layerClip(activeTrack)?.dur ?? NEW_CLIP.dur}
-                          onChange={(dur) => editClip(activeTrack, { dur })}
-                        />
-                      </div>
-                      <div className="anim-actions">
-                        {!layered && (
-                          <button type="button" onClick={() => setPickedTrack(null)}>
-                            Done
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            player.seek(Math.round((tracks.find((t) => t.id === activeTrack)?.start ?? 0) * FPS));
-                            if (!playing) player.toggle();
-                          }}
-                        >
-                          Play from its start
-                        </button>
-                        {layerClip(activeTrack) && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const { [activeTrack]: _gone, ...rest } = vlook.timeline ?? {};
-                              editLook({ timeline: Object.keys(rest).length ? rest : undefined });
-                            }}
-                          >
-                            Always on
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  </Group>
-                )}
+                {animationGroup}
                 {layered && sel !== null && (
                   <Group title="Effects">
                     <EffectsPanel
@@ -3419,6 +4609,74 @@ export const App = () => {
                         >
                           Reset amount, size and speed
                         </button>
+                        <div className="subhead">
+                          <span>Mask</span>
+                        </div>
+                        <label className="field" htmlFor="motion-mask">
+                          <span>Keep the lights to a shape</span>
+                          <select
+                            id="motion-mask"
+                            value={maskShape?.id ?? ""}
+                            onChange={(event) =>
+                              editLook({
+                                motionMask: event.target.value
+                                  ? {
+                                      mode: vlook.motionMask?.mode ?? "outside",
+                                      soft: vlook.motionMask?.soft ?? 40,
+                                      id: event.target.value,
+                                    }
+                                  : undefined,
+                              })
+                            }
+                          >
+                            <option value="">No mask: everywhere</option>
+                            {maskShapes.map((e) => (
+                              <option key={e.id} value={e.id}>
+                                {e.name}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        {maskShape && vlook.motionMask ? (
+                          <>
+                            <Options
+                              name="motion-mask-mode"
+                              label="Lights show"
+                              value={vlook.motionMask.mode}
+                              options={[
+                                ["outside", "Outside the shape"],
+                                ["inside", "Inside the shape"],
+                              ]}
+                              onChange={(mode) => editLook({ motionMask: { ...vlook.motionMask!, mode } })}
+                            />
+                            <Slider
+                              id="motion-mask-soft"
+                              label="Soft edge"
+                              min={0}
+                              max={120}
+                              value={vlook.motionMask.soft}
+                              text={`${Math.round(vlook.motionMask.soft)} px`}
+                              onChange={(soft) =>
+                                editLook({ motionMask: { ...vlook.motionMask!, soft: Math.round(soft) } })
+                              }
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelEl(maskShape.id);
+                                setTab("Design");
+                              }}
+                            >
+                              Move or size the mask
+                            </button>
+                          </>
+                        ) : (
+                          <p className="hint small">
+                            {maskShapes.length
+                              ? "Pick a shape: the lights stay out of it (over a face, say), or only in it. The shape itself is not drawn."
+                              : "Draw a rectangle or an ellipse with the toolbar over the preview, over the part the lights should keep out of, then pick it here."}
+                          </p>
+                        )}
                       </>
                     )}
                   </Group>
@@ -3477,7 +4735,7 @@ export const App = () => {
       )}
       {uploading && (
         <UploadDialog
-          template={designName(design)}
+          template={nameOf(slot)}
           onAdd={(added) => {
             for (const song of added) void storage.saveSong(song);
             // Your first own songs replace the demo songs.

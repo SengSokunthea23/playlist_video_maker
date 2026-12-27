@@ -1,4 +1,5 @@
 import type { DesignElement } from "../types";
+import { applyMotion, clipMotion, paintGradient } from "./templates/PlayCard";
 import type { Ctx } from "../utils/draw";
 
 type Picture = CanvasImageSource & { width: number; height: number };
@@ -17,7 +18,7 @@ export const textHeight = (e: Pick<DesignElement, "text" | "size">) =>
   Math.max(1, (e.text ?? "").split("\n").length) * (e.size ?? 48) * TEXT_LEADING;
 
 /** The outline of a shape, in its own box from (0, 0) to (w, h). */
-const outline = (ctx: Ctx, e: DesignElement) => {
+export const outline = (ctx: Ctx, e: DesignElement) => {
   const { w, h } = e;
   ctx.beginPath();
   switch (e.kind) {
@@ -90,6 +91,13 @@ const paint = (ctx: Ctx, e: DesignElement, picture: Picture | undefined, font: s
       ctx.fill();
     }
     ctx.restore();
+  } else if (e.kind !== "line" && e.gradient) {
+    // A gradient fill, cut to the shape; the fill opacity fades it as a whole.
+    ctx.save();
+    ctx.clip();
+    ctx.globalAlpha *= e.fillOpacity;
+    paintGradient(ctx, { x: 0, y: 0, w: e.w, h: e.h }, e.gradient);
+    ctx.restore();
   } else if (e.kind !== "line" && e.fillOpacity > 0) {
     ctx.fillStyle = rgba(e.fill, e.fillOpacity);
     ctx.fill();
@@ -105,7 +113,8 @@ const paint = (ctx: Ctx, e: DesignElement, picture: Picture | undefined, font: s
 };
 
 /**
- * The elements you drew, over everything else, in the order of the layers (the last on top).
+ * The elements you drew, in the order of the layers (the last on top): those set "behind" over the
+ * background and under the words, the rest over everything else.
  * `scale` is the renderer's: video pixels to canvas pixels.
  */
 export const drawElements = (
@@ -115,15 +124,27 @@ export const drawElements = (
   pictures: Record<string, Picture> | undefined,
   scale: number,
   font: string,
+  behind = false,
+  /** Seconds into the video and its length, for elements with a clip on the timeline. */
+  t?: number,
+  total?: number,
 ) => {
-  const list = (elements ?? []).filter((e) => e.layout === layout && !e.hidden && e.opacity > 0);
+  const list = (elements ?? []).filter(
+    (e) => e.layout === layout && !e.hidden && e.opacity > 0 && !!e.behind === behind,
+  );
   if (!list.length) return;
   const k = scale * DESIGN_SCALE;
   ctx.save();
   for (const e of list) {
     ctx.save();
     ctx.setTransform(k, 0, 0, k, 0, 0);
+    const m = clipMotion(e.clip, t, total);
+    if (m.alpha <= 0) {
+      ctx.restore();
+      continue;
+    }
     ctx.globalAlpha = Math.min(1, Math.max(0, e.opacity));
+    applyMotion(ctx, m, e);
     ctx.translate(e.x + e.w / 2, e.y + e.h / 2);
     ctx.rotate((e.rotation * Math.PI) / 180);
     ctx.translate(-e.w / 2, -e.h / 2);
@@ -198,4 +219,32 @@ export const resized = (o: DesignElement, handle: Handle, dx: number, dy: number
   const ncx = fixed.x + ox * cos - oy * sin;
   const ncy = fixed.y + ox * sin + oy * cos;
   return { x: ncx - w / 2, y: ncy - h / 2, w, h };
+};
+
+/** Where the clips of these elements have them at `t`, as text: the same text, the same picture. */
+export const elementsMotion = (elements: DesignElement[], t: number, total: number) =>
+  elements.some((e) => e.clip)
+    ? elements
+        .map((e) => {
+          const m = clipMotion(e.clip, t, total);
+          return `${m.alpha.toFixed(3)} ${m.dx.toFixed(1)} ${m.dy.toFixed(1)} ${m.scale.toFixed(3)}`;
+        })
+        .join("|")
+    : "";
+
+/**
+ * Fills a shape where it is on the video: its place, size and turn, in design pixels. `scale` is
+ * the renderer's: video pixels to canvas pixels.
+ */
+export const fillShape = (ctx: Ctx, e: DesignElement, scale: number) => {
+  const k = scale * DESIGN_SCALE;
+  ctx.save();
+  ctx.setTransform(k, 0, 0, k, 0, 0);
+  ctx.translate(e.x + e.w / 2, e.y + e.h / 2);
+  ctx.rotate((e.rotation * Math.PI) / 180);
+  ctx.translate(-e.w / 2, -e.h / 2);
+  outline(ctx, e);
+  ctx.fillStyle = "#000";
+  ctx.fill();
+  ctx.restore();
 };

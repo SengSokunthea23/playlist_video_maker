@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { fullTitle } from "../utils/draw";
 import type { Clip } from "../utils/short";
 import { FPS, clock } from "../video/audio";
 import { AUDIO_BITRATE, FORMATS, type VideoFormat, exportVideo, fpsBits, videoBitrate } from "../video/exporter";
@@ -46,7 +47,7 @@ export const ExportDialog = ({ scene, clip, onClose }: { scene: Scene; clip: Cli
   const portrait = scene.settings.layout === "portrait";
   const short = range === "short" ? clip : null;
   const clean = (text: string) => text.replace(/[^\p{L}\p{M}\p{N} _-]/gu, "").trim();
-  const suggested = clean(short ? short.song.title : scene.settings.words.title) || "playlist";
+  const suggested = clean(short ? short.song.title : fullTitle(scene.settings.words)) || "playlist";
   const [typedName, setTypedName] = useState<string | null>(null);
   const name = clean(typedName ?? suggested) || "playlist";
   const filename = `${name}${typedName === null && range !== "all" ? ` ${range}` : ""}.${kind.ext}`;

@@ -24,6 +24,13 @@ const ICONS: Record<LayerKind, string> = {
   spectrum: "M5 14v-4M9 17V7M13 15V9M17 18V6",
 };
 
+const Lock = ({ shut }: { shut: boolean }) => (
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <rect x="6" y="11" width="12" height="9" rx="1.6" />
+    <path d={shut ? "M8.5 11V8a3.5 3.5 0 0 1 7 0v3" : "M8.5 11V8a3.5 3.5 0 0 1 6.8-1.2"} />
+  </svg>
+);
+
 const Eye = ({ open }: { open: boolean }) => (
   <svg viewBox="0 0 24 24" aria-hidden="true">
     {open ? (
@@ -42,6 +49,10 @@ type Props = {
   /** The selected layer's id. */
   active: string;
   hidden: string[];
+  /** The ids of locked layers and groups. */
+  locked?: string[];
+  /** Locks or unlocks a layer or a group; every row but the frame has a lock when this is given. */
+  onLock?: (node: LayerNode) => void;
   onSelect: (node: LayerNode) => void;
   onToggle: (layer: string) => void;
   onHover: (node: LayerNode | null) => void;
@@ -51,11 +62,21 @@ type Props = {
 
 /**
  * Layers as a design tool lists them: a tree with an icon for each kind, children indented under
- * their frame with an arrow to fold them, and an eye on hover to hide a layer. Hidden layers, and
+ * their frame with an arrow to fold them, and a lock and an eye on hover to lock or hide a layer. Hidden layers, and
  * everything inside them, are shown dimmed with a closed eye. As in Figma, a double-click on a
  * layer with text (or F2 / Enter on it) renames it in place: Enter or a click away keeps it, Esc not.
  */
-export const LayerTree = ({ nodes, active, hidden, onSelect, onToggle, onHover, onRename }: Props) => {
+export const LayerTree = ({
+  nodes,
+  active,
+  hidden,
+  locked = [],
+  onLock,
+  onSelect,
+  onToggle,
+  onHover,
+  onRename,
+}: Props) => {
   const [folded, setFolded] = useState<Set<string>>(new Set());
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
   const startEdit = (node: LayerNode) => {
@@ -75,9 +96,13 @@ export const LayerTree = ({ nodes, active, hidden, onSelect, onToggle, onHover, 
       return next;
     });
 
-  const rows = (list: LayerNode[], depth: number, dimmed: boolean): React.ReactNode[] =>
+  const rows = (list: LayerNode[], depth: number, dimmed: boolean, inLocked = false): React.ReactNode[] =>
     list.flatMap((node) => {
       const off = node.hide ? hidden.includes(node.hide) : false;
+      const own = locked.includes(node.id);
+      // Inside a locked group a layer is locked too: its lock shows faintly, as in Figma.
+      const shut = own || inLocked;
+      const canLock = Boolean(onLock) && node.kind !== "frame";
       const open = !folded.has(node.id);
       const parent = Boolean(node.children?.length);
       const row = (
@@ -87,7 +112,7 @@ export const LayerTree = ({ nodes, active, hidden, onSelect, onToggle, onHover, 
           aria-level={depth + 1}
           aria-selected={active === node.id}
           aria-expanded={parent ? open : undefined}
-          className={`layerrow${active === node.id ? " on" : ""}${off || dimmed ? " off" : ""}${off ? " hidden" : ""}`}
+          className={`layerrow${active === node.id ? " on" : ""}${off || dimmed ? " off" : ""}${off ? " hidden" : ""}${shut ? " locked" : ""}${inLocked && !own ? " inherit" : ""}`}
           style={{ paddingLeft: 8 + depth * 16 }}
           onPointerEnter={() => onHover(node)}
           onPointerLeave={() => onHover(null)}
@@ -146,6 +171,19 @@ export const LayerTree = ({ nodes, active, hidden, onSelect, onToggle, onHover, 
               <span>{node.name}</span>
             </button>
           )}
+          {canLock && (
+            <button
+              type="button"
+              className="eye lock"
+              aria-pressed={own}
+              disabled={inLocked && !own}
+              aria-label={own ? `Unlock ${node.name}` : `Lock ${node.name}`}
+              title={inLocked && !own ? "Locked with its group" : own ? "Unlock" : "Lock"}
+              onClick={() => onLock!(node)}
+            >
+              <Lock shut={shut} />
+            </button>
+          )}
           {node.hide && (
             <button
               type="button"
@@ -160,7 +198,7 @@ export const LayerTree = ({ nodes, active, hidden, onSelect, onToggle, onHover, 
           )}
         </li>
       );
-      return parent && open ? [row, ...rows(node.children!, depth + 1, dimmed || off)] : [row];
+      return parent && open ? [row, ...rows(node.children!, depth + 1, dimmed || off, shut)] : [row];
     });
 
   return (

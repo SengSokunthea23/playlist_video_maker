@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Field, Options, Slider } from "./controls";
+import { Field, Group, Options, Slider } from "./controls";
 import { openPhoto } from "../utils/photo";
 import { Renderer, type Scene, sizeOf, totalFrames } from "../video/renderer";
 import { FPS, clock } from "../video/audio";
 import * as storage from "../utils/storage";
-import { family } from "../utils/draw";
-import { ThumbVideoPanel } from "./ThumbVideoPanel";
+import { family, fullTitle } from "../utils/draw";
+import { FileRow, ThumbVideoPanel } from "./ThumbVideoPanel";
 import {
   MOODS,
   type Series,
@@ -152,7 +152,7 @@ export const ThumbnailDialog = ({ tall: startTall, photo, photos, songs, video, 
         ...video.settings,
         words: {
           ...video.settings.words,
-          title: tv.title ?? video.settings.words.title,
+          title: tv.title ?? fullTitle(video.settings.words),
           subtitle: tv.subtitle ?? video.settings.words.subtitle,
         },
         look: {
@@ -224,7 +224,7 @@ export const ThumbnailDialog = ({ tall: startTall, photo, photos, songs, video, 
           return;
         }
         const link = document.createElement("a");
-        const name = (fromVideo ? (tv.title ?? video?.settings.words.title ?? "") : words.big)
+        const name = (fromVideo ? (tv.title ?? (video ? fullTitle(video.settings.words) : "")) : words.big)
           .replace(/\s+/g, " ")
           .replace(/[^\p{L}\p{M}\p{N} _-]/gu, "")
           .trim();
@@ -395,7 +395,7 @@ export const ThumbnailDialog = ({ tall: startTall, photo, photos, songs, video, 
           {fromVideo && video && (
             <ThumbVideoPanel
               tv={tv}
-              videoTitle={video.settings.words.title}
+              videoTitle={fullTitle(video.settings.words)}
               videoSubtitle={video.settings.words.subtitle}
               own={own}
               back={back}
@@ -414,121 +414,117 @@ export const ThumbnailDialog = ({ tall: startTall, photo, photos, songs, video, 
             />
           )}
           {!fromVideo && (
-            <>
-              <Options
-                name="thumb-shape"
-                label="Shape"
-                value={tall ? "tall" : "wide"}
-                options={[
-                  ["wide", "YouTube 16:9"],
-                  ["tall", "TikTok 9:16"],
-                ]}
-                onChange={(shape) => setTall(shape === "tall")}
-              />
-              <Options
-                name="series"
-                label="Series"
-                value={thumb.series}
-                options={(Object.keys(MOODS) as Series[]).map((id) => [id, MOODS[id].name] as const)}
-                onChange={(series) => change({ series })}
-              />
-              <label className="field" htmlFor="thumb-big">
-                <span>Big words (Enter starts a new line)</span>
-                <textarea
-                  id="thumb-big"
-                  rows={2}
-                  value={words.big}
-                  onChange={(event) => setWords({ big: event.target.value })}
-                />
-              </label>
-              <Field
-                id="thumb-small"
-                label="Small label"
-                value={words.small}
-                onChange={(small) => setWords({ small })}
-              />
-              <label className="upload">
-                <input
-                  id="thumb-photo"
-                  type="file"
-                  accept="image/*"
-                  onChange={(event) => {
-                    void choose(event.target.files?.[0], "thumb-photo");
-                    event.target.value = "";
-                  }}
-                />
-                <strong>Choose photo</strong>
-                <span>One large face works best</span>
-              </label>
-              {(own || withPhoto.length > 0) && (
-                <label className="field" htmlFor="thumb-source">
-                  <span>Photo in use</span>
-                  <select id="thumb-source" value={source} onChange={(event) => setSource(event.target.value)}>
-                    {own && <option value={OWN}>Photo for the thumbnail</option>}
-                    <option value={MAIN}>Main photo of the video</option>
-                    {withPhoto.map((song) => (
-                      <option key={song.id} value={song.id}>
-                        {song.title}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-              <Slider
-                id="thumb-zoom"
-                label="Zoom (drag the preview to move the photo)"
-                min={1}
-                max={3}
-                value={thumb[crop].zoom}
-                onChange={(zoom) => change({ [crop]: { ...thumb[crop], zoom } })}
-              />
-              {!tall && (
+            <div className="thumbvideo">
+              <Group title="Shape and style">
                 <Options
-                  name="thumb-side"
-                  label="Words on the"
-                  value={thumb.side}
+                  name="thumb-shape"
+                  label="Shape"
+                  value={tall ? "tall" : "wide"}
                   options={[
-                    ["left", "Left"],
-                    ["right", "Right"],
+                    ["wide", "YouTube 16:9"],
+                    ["tall", "TikTok 9:16"],
                   ]}
-                  onChange={(side) => change({ side })}
+                  onChange={(shape) => setTall(shape === "tall")}
                 />
-              )}
-              {!logo && (
-                <Field
-                  id="thumb-brand"
-                  label="Channel name"
-                  value={thumb.brand}
-                  onChange={(brand) => change({ brand })}
+                <Options
+                  name="series"
+                  label="Series"
+                  value={thumb.series}
+                  options={(Object.keys(MOODS) as Series[]).map((id) => [id, MOODS[id].name] as const)}
+                  onChange={(series) => change({ series })}
                 />
-              )}
-              <div className="thumblogo">
-                <label className="upload">
-                  <input
-                    id="thumb-logo"
-                    type="file"
-                    accept="image/*"
-                    onChange={(event) => {
-                      void choose(event.target.files?.[0], "thumb-logo");
-                      event.target.value = "";
-                    }}
+              </Group>
+              <Group title="Words">
+                <label className="field" htmlFor="thumb-big">
+                  <span>Big words (Enter starts a new line)</span>
+                  <textarea
+                    id="thumb-big"
+                    rows={2}
+                    value={words.big}
+                    onChange={(event) => setWords({ big: event.target.value })}
                   />
-                  <strong>{logo ? "Change logo" : "Use a logo instead"}</strong>
-                  <span>PNG without background looks best</span>
                 </label>
-                {logo && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setLogo(null);
-                      void storage.savePicture("thumb-logo", null);
-                    }}
-                  >
-                    Remove logo
-                  </button>
+                <Field
+                  id="thumb-small"
+                  label="Small label"
+                  value={words.small}
+                  onChange={(small) => setWords({ small })}
+                />
+                {!tall && (
+                  <Options
+                    name="thumb-side"
+                    label="Words on the"
+                    value={thumb.side}
+                    options={[
+                      ["left", "Left"],
+                      ["right", "Right"],
+                    ]}
+                    onChange={(side) => change({ side })}
+                  />
                 )}
-              </div>
-            </>
+              </Group>
+              <Group title="Photo">
+                <FileRow
+                  id="thumb-photo"
+                  label="Photo"
+                  note="One large face works best"
+                  picture={shown}
+                  button={own ? "Replace" : "Choose"}
+                  onFile={(file) => void choose(file, "thumb-photo")}
+                />
+                {(own || withPhoto.length > 0) && (
+                  <label className="field" htmlFor="thumb-source">
+                    <span>Photo in use</span>
+                    <select id="thumb-source" value={source} onChange={(event) => setSource(event.target.value)}>
+                      {own && <option value={OWN}>Photo for the thumbnail</option>}
+                      <option value={MAIN}>Main photo of the video</option>
+                      {withPhoto.map((song) => (
+                        <option key={song.id} value={song.id}>
+                          {song.title}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                <Slider
+                  id="thumb-zoom"
+                  label="Zoom"
+                  min={1}
+                  max={3}
+                  value={thumb[crop].zoom}
+                  onChange={(zoom) => change({ [crop]: { ...thumb[crop], zoom } })}
+                />
+                <p className="hint small">Drag the preview to move the photo.</p>
+              </Group>
+              <Group title="Channel">
+                {!logo && (
+                  <Field
+                    id="thumb-brand"
+                    label="Channel name"
+                    value={thumb.brand}
+                    onChange={(brand) => change({ brand })}
+                  />
+                )}
+                <FileRow
+                  id="thumb-logo"
+                  label="Logo"
+                  note={logo ? "Shown instead of the name" : "PNG without background looks best"}
+                  picture={logo}
+                  fit="contain"
+                  button={logo ? "Replace" : "Choose"}
+                  onFile={(file) => void choose(file, "thumb-logo")}
+                  remove="Use the channel name"
+                  onRemove={
+                    logo
+                      ? () => {
+                          setLogo(null);
+                          void storage.savePicture("thumb-logo", null);
+                        }
+                      : undefined
+                  }
+                />
+              </Group>
+            </div>
           )}
         </div>
       </div>

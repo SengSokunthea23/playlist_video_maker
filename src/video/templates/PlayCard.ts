@@ -1,7 +1,8 @@
 import type { Scene } from "../renderer";
-import { BAND_FILL, PLAY_EFFECTS, PLAY_TYPE, type Theme } from "../themes";
+import { BAND_FILL, FOCUS_TYPE, GLASS_TYPE, PLAY_EFFECTS, PLAY_TYPE, type Theme } from "../themes";
 import { FPS, clock } from "../audio";
 import type {
+  LayerClip,
   AutoLayout,
   ClipMotion,
   Effect,
@@ -16,7 +17,7 @@ import type {
 } from "../../types";
 import { lightVector } from "../../components/EffectsPanel";
 import { PLAY_GRID, type Rect, area } from "../grid";
-import { type Ctx, box, canvas, clamp, ellipsis, family, isKhmer, spaced, white } from "../../utils/draw";
+import { type Ctx, box, canvas, cased, clamp, ellipsis, family, isKhmer, spaced, white } from "../../utils/draw";
 import { photoFor } from "./PlayerCard";
 
 /**
@@ -92,8 +93,11 @@ const step = (kind: ClipMotion, k: number, leaving: boolean): LayerMotion => {
  * in over the clip's first `dur` seconds and going out over its last, with an easing that slows
  * down as it settles. A layer without a clip is there all along.
  */
-export const motionAt = (look: Look, layer: TrackLayer, t?: number, total?: number): LayerMotion => {
-  const clip = look.timeline?.[layer];
+export const motionAt = (look: Look, layer: TrackLayer, t?: number, total?: number): LayerMotion =>
+  clipMotion(look.timeline?.[layer], t, total);
+
+/** The same for any clip: an element's, or a template layer's. */
+export const clipMotion = (clip: LayerClip | undefined, t?: number, total?: number): LayerMotion => {
   if (!clip || t === undefined || total === undefined) return STILL;
   const end = Math.min(clip.end ?? total, total);
   if (t < clip.start || t > end) return { ...STILL, alpha: 0 };
@@ -191,8 +195,10 @@ export const layoutPlay = (look: Look) => {
 /** The template's text settings, with anything not set taken from the design. */
 export const typeOf = (look: Look): Typography => {
   const own = look.type as Partial<Typography> | undefined;
+  // Each template has its own design to fall back on.
+  const base = look.design === "focus" ? FOCUS_TYPE : look.design === "glass" ? GLASS_TYPE : PLAY_TYPE;
   const style = (key: "title" | "credit" | "list"): TextStyle =>
-    typeof own?.[key] === "object" ? { ...PLAY_TYPE[key], ...own[key] } : PLAY_TYPE[key];
+    typeof own?.[key] === "object" ? { ...base[key], ...own[key] } : base[key];
   return {
     title: style("title"),
     credit: style("credit"),
@@ -241,9 +247,16 @@ const findFont = (ctx: Ctx, name: string): Found => {
 
 /** The CSS font of one text style at `px`, and whether it leans by itself. */
 /** The fonts that come with the app, by the names shown in the font list. */
-const APP_FONTS: Record<string, string> = { "kantumruy pro": "Kantumruy UI", "noto sans khmer": "Noto Khmer UI" };
+const APP_FONTS: Record<string, string> = {
+  "kantumruy pro": "Kantumruy UI",
+  "noto sans khmer": "Noto Khmer UI",
+  "tilt warp": "Tilt Warp UI",
+  "vast shadow": "Vast Shadow UI",
+  "vujahday script": "Vujahday Script UI",
+  inter: "Inter UI",
+};
 
-const fontOf = (ctx: Ctx, style: TextStyle, px: number, appFont: string, appWeight: number) => {
+export const fontOf = (ctx: Ctx, style: TextStyle, px: number, appFont: string, appWeight: number) => {
   const find = (font = "") => {
     const name = APP_FONTS[font.trim().toLowerCase()] ?? font.trim();
     return name ? findFont(ctx, name) : null;
@@ -331,7 +344,7 @@ export const playLayers = (look: Look, count: number, credit = ""): Record<Effec
 export const effectsOf = (look: Look, layer: EffectLayer): Effect[] =>
   (look.effects?.[layer] ?? PLAY_EFFECTS[layer]).filter((e) => e.visible);
 
-const rgba = (hex: string, alpha: number) => {
+export const rgba = (hex: string, alpha: number) => {
   const n = parseInt(hex.slice(1, 7), 16) || 0;
   return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${alpha})`;
 };
@@ -809,12 +822,13 @@ export const drawPlayStatic = (ctx: Ctx, { scene, index, change, soft, theme, ti
   const titleM = motion("title");
   if (words.title && !hidden.has("title") && titleM.alpha > 0) {
     const style = type.title;
+    const titleText = cased(words.title, style.case);
     const want = style.size * SCALE;
     ctx.save();
     applyMotion(ctx, titleM, TITLE);
     applyStyle(ctx, style, want);
     ctx.font = fontOf(ctx, style, want, font, 700).css;
-    const size = Math.min(want, (want * TEXT.w * 0.96) / ctx.measureText(words.title).width);
+    const size = Math.min(want, (want * TEXT.w * 0.96) / ctx.measureText(titleText).width);
     const title = fontOf(ctx, style, size, font, 700);
     ctx.font = title.css;
     applyStyle(ctx, style, size);
@@ -825,7 +839,7 @@ export const drawPlayStatic = (ctx: Ctx, { scene, index, change, soft, theme, ti
     ctx.fillStyle = "#fff";
     const titleFx = effectsOf(look, "title");
     const panes = glassOf(ctx, soft, titleFx, 0.16);
-    slanted(ctx, x, y, !title.italic, () => textFx(ctx, titleFx, style, words.title, x, y, panes));
+    slanted(ctx, x, y, !title.italic, () => textFx(ctx, titleFx, style, titleText, x, y, panes));
     ctx.restore();
   }
 
@@ -845,7 +859,12 @@ export const drawPlayStatic = (ctx: Ctx, { scene, index, change, soft, theme, ti
     ctx.shadowBlur = 4;
     const x = TITLE.x + TITLE.w - 8 + type.creditX * SCALE;
     const y = TITLE.y + TITLE.h - 14 + type.creditY * SCALE;
-    const text = ellipsis(ctx, isKhmer(words.subtitle) ? words.subtitle : words.subtitle.toUpperCase(), TEXT.w);
+    const said = style.case
+      ? cased(words.subtitle, style.case)
+      : isKhmer(words.subtitle)
+        ? words.subtitle
+        : words.subtitle.toUpperCase();
+    const text = ellipsis(ctx, said, TEXT.w);
     slanted(ctx, x, y, !credit.italic, () => {
       ctx.fillText(text, x, y);
       outline(ctx, style, text, x, y);
@@ -884,7 +903,7 @@ export const drawPlayStatic = (ctx: Ctx, { scene, index, change, soft, theme, ti
     1,
     ...songs.map((s) => {
       const keep = timeWidth(ctx, font, s.frames) + rowH * 0.84 * 0.45 + 24;
-      return clamp((free - keep) / ctx.measureText(s.title).width, 0.7, 1);
+      return clamp((free - keep) / ctx.measureText(cased(s.title, style.case)).width, 0.7, 1);
     }),
   );
   const nameFont = fit < 1 ? fontOf(ctx, style, size * fit, font, 400).css : listFont;
@@ -895,7 +914,7 @@ export const drawPlayStatic = (ctx: Ctx, { scene, index, change, soft, theme, ti
     let room = LIST.w - 40 - numberW - size * 0.3 - 30;
     if (on > 0 && !hideBand) {
       ctx.font = nameFont;
-      const nameW = ctx.measureText(s.title).width;
+      const nameW = ctx.measureText(cased(s.title, style.case)).width;
       room -= nowPlaying(ctx, { scene, i, s, mid, on, rowH, nameW, room, words: words.nowPlaying, font, theme });
     }
     ctx.font = listFont;
@@ -906,7 +925,7 @@ export const drawPlayStatic = (ctx: Ctx, { scene, index, change, soft, theme, ti
     ctx.globalAlpha = hideBand ? 0.9 : 0.9 * (1 - on);
     if (on < 1 || hideBand) textFx(ctx, listFx, style, number, x0, mid, panes);
     ctx.font = nameFont;
-    const name = ellipsis(ctx, s.title, room);
+    const name = ellipsis(ctx, cased(s.title, style.case), room);
     ctx.globalAlpha = 0.88 + 0.12 * on;
     textFx(ctx, listFx, style, name, nameX, mid, panes);
     ctx.globalAlpha = 1;
@@ -1245,7 +1264,7 @@ export const drawPlayTallStatic = (ctx: Ctx, { scene, index, soft }: PlayStatic)
     ctx.font = name.css;
     applyStyle(ctx, type.list, 58);
     ctx.fillStyle = "#fff";
-    const text = ellipsis(ctx, song.title, ART);
+    const text = ellipsis(ctx, cased(song.title, type.list.case), ART);
     ctx.fillText(text, ART_RECT.x, textY);
     outline(ctx, type.list, text, ART_RECT.x, textY);
     ctx.restore();
@@ -1353,13 +1372,21 @@ export const drawAlbumStatic = (ctx: Ctx, { scene, index }: PlayStatic) => {
   if (words.title) {
     const size = isKhmer(words.title) ? 118 : 128;
     applyStyle(ctx, type.title, size);
-    const text = isKhmer(words.title) ? words.title : words.title.toUpperCase();
+    const text = type.title.case
+      ? cased(words.title, type.title.case)
+      : isKhmer(words.title)
+        ? words.title
+        : words.title.toUpperCase();
     centred(ctx, text, ALBUM.head, css(type.title, text, size, 800), size, 940);
   }
   if (song) {
     const size = isKhmer(song.title) ? 116 : 100;
     applyStyle(ctx, type.list, size);
-    const text = isKhmer(song.title) ? song.title : song.title.toUpperCase();
+    const text = type.list.case
+      ? cased(song.title, type.list.case)
+      : isKhmer(song.title)
+        ? song.title
+        : song.title.toUpperCase();
     centred(ctx, text, ALBUM.name, css(type.list, text, size, 800), size, 960);
   }
   if (words.subtitle) {
