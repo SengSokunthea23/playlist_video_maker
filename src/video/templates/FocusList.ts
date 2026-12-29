@@ -6,8 +6,8 @@ import { fontOf, rgba, typeOf } from "./PlayCard";
 import { photoFor } from "./PlayerCard";
 
 /**
- * "Focus List" template: dark on the left, the photo on the right fading into it, with a black
- * gradient and blurred glows as layers you can edit. On the left a handwritten line, a big title
+ * "Focus List" template: the photo fills the whole video, with blurred glows as layers you can
+ * edit. It adds no black of its own: add a rectangle (a gradient if you like) for that. On the left a handwritten line, a big title
  * whose last word is amber, a small line in capitals, and the numbered songs below. The song
  * playing is brighter, with moving bars and a thin line that fills as it plays.
  * Drawn in a 1280 × 720 design, × 1.5 for 1080p. 16:9 only.
@@ -22,7 +22,7 @@ const TEXT_X = 50;
 const LIST_X = 90;
 const COLUMN = 560;
 const LIST = { top: 212, bottom: 702 };
-const PHOTO = { x: 400, w: W - 400 };
+const PHOTO = { x: 0, w: W };
 /** The handwritten line: Vujahday Script, as in the design (free OFL font that comes with the app). */
 const SCRIPT = `"Vujahday Script UI", "Segoe Script", "Brush Script MT", cursive`;
 /** The small line: Vast Shadow, as in the design (free OFL font that comes with the app). */
@@ -33,30 +33,7 @@ const TILT = (khmer: string) => `"Tilt Warp UI", ${family(khmer)}`;
 type Pic = CanvasImageSource & { width: number; height: number };
 
 /**
- * A black gradient from `from` to `to` opacity that eases in and out, so it never shows a line
- * where it starts or ends.
- */
-const smooth = (
-  g: CanvasRenderingContext2D,
-  x0: number,
-  y0: number,
-  x1: number,
-  y1: number,
-  from: number,
-  to: number,
-) => {
-  const grad = g.createLinearGradient(x0, y0, x1, y1);
-  for (let i = 0; i <= 12; i++) {
-    const t = i / 12;
-    const eased = t * t * (3 - 2 * t);
-    grad.addColorStop(t, `rgba(0,0,0,${from + (to - from) * eased})`);
-  }
-  return grad;
-};
-
-/**
- * The photo for the right side, its left side melting into the black, kept while the photo, its
- * frame and the size stay the same.
+ * The photo over the whole video, kept while the photo, its frame and the size stay the same.
  */
 let cachedPhoto: { key: unknown[]; image: HTMLCanvasElement } | null = null;
 const photoPart = (photo: Pic, frame: PhotoFrame, dim: number, k: number) => {
@@ -72,33 +49,14 @@ const photoPart = (photo: Pic, frame: PhotoFrame, dim: number, k: number) => {
   p.drawImage(photo, (PHOTO.w - pw) * frame.x, (H - ph) * frame.y, pw, ph);
   p.fillStyle = `rgba(0,0,0,${clamp(dim * 0.7)})`;
   p.fillRect(0, 0, PHOTO.w, H);
-  // Its left side melts into the black along a smooth curve, with no edge or band of colour.
-  p.globalCompositeOperation = "destination-in";
-  p.fillStyle = smooth(p, 0, 0, PHOTO.w * 0.72, 0, 0, 1);
-  p.fillRect(0, 0, PHOTO.w, H);
   cachedPhoto = { key, image };
   return image;
 };
 
-/** The black along the bottom and behind the words, over the photo; kept for each size. */
-let cachedShade: { k: number; image: HTMLCanvasElement } | null = null;
-const shades = (k: number) => {
-  if (cachedShade?.k === k) return cachedShade.image;
-  const image = canvas(Math.round(W * k), Math.round(H * k));
-  const g = image.getContext("2d")!;
-  g.scale(k, k);
-  g.fillStyle = smooth(g, 0, H * 0.55, 0, H, 0, 0.9);
-  g.fillRect(0, 0, W, H);
-  g.fillStyle = smooth(g, 620, 0, 0, 0, 0, 0.75);
-  g.fillRect(0, 0, W, H);
-  cachedShade = { k, image };
-  return image;
-};
-
 /**
- * The background, drawn under everything else: black ground, the photo on the right (with its clip
- * on the timeline, if it has one) and black along the bottom and behind the words. The black
- * gradient and the glows are layers of their own (FOCUS_ELEMENTS), drawn over this.
+ * The background, drawn under everything else: a dark ground and the photo over the whole video
+ * (with its clip on the timeline, if it has one). The glows are layers of their own
+ * (FOCUS_ELEMENTS), drawn over this.
  */
 export const drawFocusBackground = (ctx: Ctx, scene: Scene, index: number, clip: Clip = NO_CLIP) => {
   const song = scene.songs[index];
@@ -114,7 +72,6 @@ export const drawFocusBackground = (ctx: Ctx, scene: Scene, index: number, clip:
     clip(ctx, "photo", { x: PHOTO.x, y: 0, w: PHOTO.w, h: H }, () =>
       ctx.drawImage(photoPart(photo, frame, dim, k), PHOTO.x, 0, PHOTO.w, H),
     );
-  ctx.drawImage(shades(k), 0, 0, W, H);
   ctx.restore();
 };
 

@@ -25,6 +25,15 @@ const write = (key: string, value: unknown) => {
   }
 };
 
+/**
+ * Focus List used to start with a black gradient over the whole video. It has none now (add a
+ * rectangle for that), so the old one is taken out of saved looks.
+ */
+const dropOldShade = <L extends { elements?: { id: string }[] }>(look: L): L =>
+  look.elements?.some((e) => e.id === "focus-shade")
+    ? { ...look, elements: look.elements.filter((e) => e.id !== "focus-shade") }
+    : look;
+
 export const loadSettings = (): Settings => {
   const saved = read<Settings>(SETTINGS);
   if (!saved) return DEFAULTS;
@@ -33,11 +42,13 @@ export const loadSettings = (): Settings => {
   const slot = copies.some((c) => c.id === saved.look?.slot) ? saved.look?.slot : undefined;
   return {
     layout: saved.layout ?? DEFAULTS.layout,
-    look: { ...DEFAULTS.look, ...saved.look, slot },
+    look: dropOldShade({ ...DEFAULTS.look, ...saved.look, slot }),
     words: { ...DEFAULTS.words, ...saved.words },
     photo: { ...DEFAULTS.photo, ...saved.photo },
     frames: saved.frames ?? {},
-    looks: saved.looks ?? {},
+    looks: Object.fromEntries(
+      Object.entries(saved.looks ?? {}).map(([key, look]) => [key, look && dropOldShade(look)]),
+    ),
     texts: saved.texts ?? {},
     copies,
     names: saved.names ?? {},

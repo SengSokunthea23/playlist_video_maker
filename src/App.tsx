@@ -12,7 +12,7 @@ import { BANDS, FPS, analyse, clock } from "./video/audio";
 import { ExportDialog } from "./components/ExportDialog";
 import { ShortPanel } from "./components/ShortPanel";
 import { GradientEditor } from "./components/GradientEditor";
-import { LayerTree, type LayerNode } from "./components/LayerTree";
+import { LayerTree, type LayerNode, type Place } from "./components/LayerTree";
 import { TimeField, Timeline, type Track } from "./components/Timeline";
 import { ThumbnailDialog } from "./components/ThumbnailDialog";
 import { Field, Group, HexInput, NumberField, Options, Slider, TextRow } from "./components/controls";
@@ -617,6 +617,8 @@ export const App = () => {
     y: number;
     orig: DesignElement;
     moved: boolean;
+    /** Alt was held: the first move leaves the element where it was and drags a copy of it. */
+    copy?: boolean;
   } | null>(null);
   const elementsNow = useRef<DesignElement[]>([]);
   const imageInput = useRef<HTMLInputElement>(null);
@@ -1657,16 +1659,36 @@ export const App = () => {
     if (el?.kind === "image") void storage.savePicture(`el:${id}`, null);
     setSelEl(null);
   };
-  const duplicateEl = (id: string) => {
-    const el = allElements.find((e) => e.id === id);
-    if (!el) return;
-    const copy = { ...el, id: newId(), name: `${el.name} copy`, x: el.x + 10, y: el.y + 10 };
+  /**
+   * Puts a copy of an element just above it in the layers, as Figma does, `by` design pixels
+   * across and down, with its picture if it has one. The copy is unlocked and selected.
+   */
+  const copyEl = (el: DesignElement, by: number) => {
+    const id = el.id;
+    const copy: DesignElement = {
+      ...el,
+      id: newId(),
+      name: `${el.name} copy`,
+      x: el.x + by,
+      y: el.y + by,
+      locked: false,
+    };
     if (el.kind === "image") {
       if (elPics[id]) setElPics((p) => ({ ...p, [copy.id]: p[id] }));
       void storage.loadPicture(`el:${id}`).then((blob) => blob && storage.savePicture(`el:${copy.id}`, blob));
     }
-    upsert(copy);
+    const list = elementsNow.current;
+    const at = list.findIndex((e) => e.id === id);
+    const next = at < 0 ? [...list, copy] : [...list.slice(0, at + 1), copy, ...list.slice(at + 1)];
+    elementsNow.current = next;
+    setElements(next);
     setSelEl(copy.id);
+    return copy;
+  };
+  /** Ctrl+D, Alt+click in Layers, or Duplicate: a copy a little down and to the right. */
+  const duplicateEl = (id: string) => {
+    const el = elementsNow.current.find((e) => e.id === id);
+    if (el) copyEl(el, 10);
   };
   /** Moves an element one place forward (1) or back (−1) among those of this shape of video. */
   const orderEl = (id: string, by: number) => {
@@ -1678,6 +1700,34 @@ export const App = () => {
     const next = [...allElements];
     [next[i], next[j]] = [next[j], next[i]];
     setElements(next);
+  };
+  /**
+   * A layer dragged in Layers: above or below another of yours, taking its side of the words
+   * (in front, or in Light & shade), or into Light & shade, at its top.
+   */
+  const moveEl = (id: string, targetId: string, place: Place) => {
+    const list = elementsNow.current;
+    const el = list.find((e) => e.id === id);
+    if (!el) return;
+    const rest = list.filter((e) => e.id !== id);
+    let at: number;
+    let behind: boolean;
+    if (place === "in") {
+      behind = true;
+      // The top of Light & shade: after the last layer behind the words in this shape of video.
+      const last = rest.map((e) => e.behind && e.layout === el.layout).lastIndexOf(true);
+      at = last < 0 ? 0 : last + 1;
+    } else {
+      const target = rest.find((e) => e.id === targetId);
+      if (!target) return;
+      behind = Boolean(target.behind);
+      // Layers lists the front first: above in the list is after it in the drawing order.
+      at = rest.indexOf(target) + (place === "above" ? 1 : 0);
+    }
+    const next = [...rest.slice(0, at), { ...el, behind }, ...rest.slice(at)];
+    elementsNow.current = next;
+    setElements(next);
+    setSelEl(id);
   };
   const editText = (id: string, change: Pick<DesignElement, "text" | "size" | "bold">) => {
     const el = elementsNow.current.find((e) => e.id === id);
@@ -1728,6 +1778,12 @@ export const App = () => {
     let dy = p.y - d.y;
     if (!d.moved && Math.hypot(dx, dy) < 2 * p.per) return;
     d.moved = true;
+    // Alt+drag, as in Figma: the element stays and a copy of it is dragged.
+    if (d.copy && d.mode === "move") {
+      d.copy = false;
+      d.orig = copyEl(d.orig, 0);
+      d.id = d.orig.id;
+    }
     const o = d.orig;
     if (d.mode === "move") {
       // Shift keeps it on one line, across or up and down.
@@ -1828,6 +1884,12 @@ export const App = () => {
         duplicateEl(selElement.id);
         return;
       }
+      // Ctrl+] brings it forward one place, Ctrl+[ sends it back, as in Figma.
+      if (mod && (event.key === "]" || event.key === "[")) {
+        event.preventDefault();
+        orderEl(selElement.id, event.key === "]" ? 1 : -1);
+        return;
+      }
       const step = event.shiftKey ? 10 : 1;
       const nudge = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[
         event.key as "ArrowLeft"
@@ -1861,6 +1923,12 @@ export const App = () => {
     const next = ({ v: "move", r: "rect", o: "ellipse", l: "line", t: "text" } as Record<string, Tool>)[key];
     if (next) setTool(next);
   };
+  /** Alt+click on a layer you added makes a copy of it; the template's own layers have none. */
+  const duplicateNode = (node: LayerNode) => {
+    if (node.id.startsWith("el:")) duplicateEl(node.id.slice(3));
+  };
+  const moveNode = (node: LayerNode, target: LayerNode, place: Place) =>
+    moveEl(node.id.slice(3), target.id.replace(/^el:/, ""), place);
   /** An element as a layer. */
   const elementNode = (e: DesignElement): LayerNode => ({
     id: `el:${e.id}`,
@@ -2624,6 +2692,10 @@ export const App = () => {
                   locked={lockedKeys}
                   onLock={lockNode}
                   onRename={renameNode}
+                  onDuplicate={duplicateNode}
+                  movable={(node) => node.id.startsWith("el:")}
+                  holds={(node) => node.id === "lights"}
+                  onMove={moveNode}
                   onHover={(node) => setHoverLayer(node ? (node.id === "credit" ? "credit" : selOf(node.id)) : null)}
                 />
               ) : focusWide ? (
@@ -2642,6 +2714,10 @@ export const App = () => {
                   locked={lockedKeys}
                   onLock={lockNode}
                   onRename={renameNode}
+                  onDuplicate={duplicateNode}
+                  movable={(node) => node.id.startsWith("el:")}
+                  holds={(node) => node.id === "lights"}
+                  onMove={moveNode}
                   onHover={(node) => setHoverEl(node?.id.startsWith("el:") ? node.id.slice(3) : null)}
                 />
               ) : glassWide ? (
@@ -2658,6 +2734,10 @@ export const App = () => {
                   locked={lockedKeys}
                   onLock={lockNode}
                   onRename={renameNode}
+                  onDuplicate={duplicateNode}
+                  movable={(node) => node.id.startsWith("el:")}
+                  holds={(node) => node.id === "lights"}
+                  onMove={moveNode}
                   onHover={(node) => setHoverEl(node?.id.startsWith("el:") ? node.id.slice(3) : null)}
                 />
               ) : shownElements.length ? (
@@ -2670,6 +2750,10 @@ export const App = () => {
                   locked={lockedKeys}
                   onLock={lockNode}
                   onRename={renameNode}
+                  onDuplicate={duplicateNode}
+                  movable={(node) => node.id.startsWith("el:")}
+                  holds={(node) => node.id === "lights"}
+                  onMove={moveNode}
                   onHover={(node) => setHoverEl(node?.id.startsWith("el:") ? node.id.slice(3) : null)}
                 />
               ) : (
@@ -2997,7 +3081,15 @@ export const App = () => {
                       capture(event);
                       setSelEl(hitEl.id);
                       setTab("Design");
-                      elDrag.current = { mode: "move", id: hitEl.id, x: p.x, y: p.y, orig: hitEl, moved: false };
+                      elDrag.current = {
+                        mode: "move",
+                        id: hitEl.id,
+                        x: p.x,
+                        y: p.y,
+                        orig: hitEl,
+                        moved: false,
+                        copy: event.altKey,
+                      };
                       return;
                     }
                     setSelEl(null);

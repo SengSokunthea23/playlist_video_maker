@@ -5371,3 +5371,20 @@ dialog.uploaddialog {
   border-bottom: 0;
   border-top: 1px solid var(--line);
 }
+
+/* Dragging a layer up or down in Layers: a blue line where it will go, as in Figma. */
+.layerrow[draggable="true"] {
+  cursor: grab;
+}
+.layerrow.dragging {
+  opacity: 0.45;
+}
+.layerrow.drop-above {
+  box-shadow: inset 0 2px 0 #0d99ff;
+}
+.layerrow.drop-below {
+  box-shadow: inset 0 -2px 0 #0d99ff;
+}
+.layerrow.drop-in {
+  box-shadow: inset 0 0 0 2px #0d99ff;
+}

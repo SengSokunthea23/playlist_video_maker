@@ -54,11 +54,21 @@ type Props = {
   /** Locks or unlocks a layer or a group; every row but the frame has a lock when this is given. */
   onLock?: (node: LayerNode) => void;
   onSelect: (node: LayerNode) => void;
+  /** Alt+click on a layer: a copy of it, as Alt+drag makes one in Figma. */
+  onDuplicate?: (node: LayerNode) => void;
   onToggle: (layer: string) => void;
   onHover: (node: LayerNode | null) => void;
   /** A layer renamed in place: the new text. */
   onRename?: (node: LayerNode, text: string) => void;
+  /** Whether a layer can be dragged up or down the list. */
+  movable?: (node: LayerNode) => boolean;
+  /** Whether a group takes a layer dropped on it. */
+  holds?: (node: LayerNode) => boolean;
+  /** A layer dropped above or below another, or into a group. */
+  onMove?: (node: LayerNode, target: LayerNode, place: Place) => void;
 };
+
+export type Place = "above" | "below" | "in";
 
 /**
  * Layers as a design tool lists them: a tree with an icon for each kind, children indented under
@@ -73,10 +83,25 @@ export const LayerTree = ({
   locked = [],
   onLock,
   onSelect,
+  onDuplicate,
   onToggle,
   onHover,
   onRename,
+  movable,
+  holds,
+  onMove,
 }: Props) => {
+  // The layer being dragged, and where it would go.
+  const [dragging, setDragging] = useState<LayerNode | null>(null);
+  const [drop, setDrop] = useState<{ id: string; place: Place } | null>(null);
+  const placeAt = (node: LayerNode, event: React.DragEvent<HTMLElement>): Place | null => {
+    if (!dragging || node.id === dragging.id) return null;
+    if (movable?.(node)) {
+      const box = event.currentTarget.getBoundingClientRect();
+      return event.clientY < box.top + box.height / 2 ? "above" : "below";
+    }
+    return holds?.(node) ? "in" : null;
+  };
   const [folded, setFolded] = useState<Set<string>>(new Set());
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
   const startEdit = (node: LayerNode) => {
@@ -112,10 +137,35 @@ export const LayerTree = ({
           aria-level={depth + 1}
           aria-selected={active === node.id}
           aria-expanded={parent ? open : undefined}
-          className={`layerrow${active === node.id ? " on" : ""}${off || dimmed ? " off" : ""}${off ? " hidden" : ""}${shut ? " locked" : ""}${inLocked && !own ? " inherit" : ""}`}
+          className={`layerrow${active === node.id ? " on" : ""}${off || dimmed ? " off" : ""}${off ? " hidden" : ""}${shut ? " locked" : ""}${inLocked && !own ? " inherit" : ""}${drop?.id === node.id ? ` drop-${drop.place}` : ""}${dragging?.id === node.id ? " dragging" : ""}`}
           style={{ paddingLeft: 8 + depth * 16 }}
           onPointerEnter={() => onHover(node)}
           onPointerLeave={() => onHover(null)}
+          draggable={Boolean(onMove && movable?.(node) && editing?.id !== node.id)}
+          onDragStart={(event) => {
+            event.dataTransfer.effectAllowed = "move";
+            event.dataTransfer.setData("text/plain", node.name);
+            setDragging(node);
+          }}
+          onDragOver={(event) => {
+            const place = placeAt(node, event);
+            if (!place) return;
+            event.preventDefault();
+            event.dataTransfer.dropEffect = "move";
+            if (drop?.id !== node.id || drop.place !== place) setDrop({ id: node.id, place });
+          }}
+          onDragLeave={() => setDrop((d) => (d?.id === node.id ? null : d))}
+          onDrop={(event) => {
+            const place = placeAt(node, event);
+            event.preventDefault();
+            if (place && dragging) onMove?.(dragging, node, place);
+            setDrop(null);
+            setDragging(null);
+          }}
+          onDragEnd={() => {
+            setDrop(null);
+            setDragging(null);
+          }}
         >
           {parent ? (
             <button
@@ -156,7 +206,7 @@ export const LayerTree = ({
               type="button"
               className="name"
               title={node.edit !== undefined && onRename ? "Double-click to rename" : undefined}
-              onClick={() => onSelect(node)}
+              onClick={(event) => (event.altKey && onDuplicate ? onDuplicate(node) : onSelect(node))}
               onDoubleClick={() => startEdit(node)}
               onKeyDown={(event) => {
                 if (event.key === "F2") {

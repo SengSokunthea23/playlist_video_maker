@@ -157,41 +157,10 @@ const glow = (id: string, name: string, x: number, y: number, w: number, h: numb
 });
 
 /**
- * Focus List's light and shade, as layers you can move, size and colour: the black gradient from
- * the top right to the bottom left, and blurred glows of colour in the photo. Back to front.
+ * Focus List's light, as layers you can move, size and colour: blurred glows of colour in the
+ * photo. Back to front. No black: add a rectangle for that.
  */
 export const FOCUS_ELEMENTS: DesignElement[] = [
-  {
-    id: "focus-shade",
-    kind: "rect",
-    name: "Black gradient",
-    layout: "landscape",
-    x: 0,
-    y: 0,
-    w: 1280,
-    h: 720,
-    rotation: 0,
-    fill: "#000000",
-    fillOpacity: 1,
-    stroke: "#ffffff",
-    strokeOpacity: 0,
-    strokeWidth: 0,
-    radius: 0,
-    opacity: 1,
-    behind: true,
-    // It covers the whole video, so it starts locked, as a background would be; unlock it to move it.
-    locked: true,
-    gradient: {
-      type: "linear",
-      angle: 135,
-      stops: [
-        { at: 0.15, color: "#000000", opacity: 0 },
-        { at: 0.4, color: "#000000", opacity: 0.2 },
-        { at: 0.6, color: "#000000", opacity: 0.6 },
-        { at: 0.85, color: "#000000", opacity: 0.95 },
-      ],
-    },
-  },
   glow("focus-glow-1", "Glow, bottom", 725, 570, 550, 340, "#9438b8", 0.55),
   glow("focus-glow-2", "Glow, right", 1220, 100, 160, 520, "#ea00ff", 0.3),
   glow("focus-glow-3", "Glow, top", 730, -80, 340, 240, "#ea00ff", 0.18),
