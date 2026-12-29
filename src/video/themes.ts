@@ -189,6 +189,37 @@ export const GLASS_TYPE: Typography = {
   listY: 0,
 };
 
+/** Phonk's text: your name and the song's name on the cover, and the line in the corner, in spaced capitals. */
+export const PHONK_TYPE: Typography = {
+  title: { font: "", size: 28, lineHeight: 100, letterSpacing: 32, stroke: 0, case: "upper", color: "#ffffff" },
+  credit: {
+    font: "",
+    size: 11,
+    lineHeight: 100,
+    letterSpacing: 30,
+    stroke: 0,
+    case: "upper",
+    color: "#ffffff",
+    opacity: 0.72,
+  },
+  list: {
+    font: "",
+    size: 15,
+    lineHeight: 100,
+    letterSpacing: 28,
+    stroke: 0,
+    case: "upper",
+    color: "#ffd9d9",
+    opacity: 0.82,
+  },
+  creditX: 0,
+  creditY: 0,
+  titleX: 0,
+  titleY: 0,
+  listX: 0,
+  listY: 0,
+};
+
 /**
  * Glass List's layers, back to front: a teal shade on the right for the title, glows of teal light,
  * and the S-Thea logo at the top left (a picture that comes with the app; replace it with yours).

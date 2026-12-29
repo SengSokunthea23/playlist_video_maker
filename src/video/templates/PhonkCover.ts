@@ -1,12 +1,12 @@
 import type { Scene } from "../renderer";
-import type { PhotoFrame } from "../../types";
+import type { Look, PhonkPart, PhotoFrame, Settings, TextStyle, Typography } from "../../types";
 import { BANDS } from "../audio";
-import { themeOf } from "../themes";
+import { PHONK_TYPE, themeOf } from "../themes";
 import { type Clip, NO_CLIP } from "../clips";
-import { type Ctx, canvas, clamp, ellipsis, family } from "../../utils/draw";
-import { beatOf, cardMove, drawBackEffects, burstAt, hitAt, tensionAt } from "./PhonkBeat";
+import { type Ctx, canvas, cased, clamp, ellipsis, family, isKhmer } from "../../utils/draw";
+import { beatOf, cardMove, drawBackEffects, burstAt, hitAt, swayAt, tensionAt } from "./PhonkBeat";
 import { coverTurn, drawCoverEffects } from "./PhonkCoverEffects";
-import { rgba } from "./PlayCard";
+import { fontOf, rgba, typeOf } from "./PlayCard";
 import { photoFor } from "./PlayerCard";
 
 /**
@@ -140,6 +140,7 @@ export const drawPhonkBackground = (ctx: Ctx, scene: Scene, index: number, local
   ctx.fillRect(0, 0, W, H);
   const photo = photoFor(scene, index) as Pic | null;
   const dim = scene.songs[index]?.dim ?? scene.settings.look.dim;
+  const moves = beatOf(scene.settings.look);
   clip(ctx, "photo", { x: 0, y: 0, w: W, h: H }, () =>
     drawBackEffects(
       ctx,
@@ -149,7 +150,8 @@ export const drawPhonkBackground = (ctx: Ctx, scene: Scene, index: number, local
       place,
       colourOf(scene),
       hitNow(scene, index, local),
-      beatOf(scene.settings.look),
+      moves,
+      scene.still ? null : swayAt(scene.songs[index]?.levels, local, moves.sway),
     ),
   );
   ctx.restore();
@@ -198,10 +200,91 @@ const cardPhoto = (
   return image;
 };
 
-/** Spaced capitals for Latin words; Khmer is never spaced apart. */
-const spaced = (ctx: Ctx, text: string, px: number, em: number) => {
-  ctx.letterSpacing = /[\u1780-\u17ff]/.test(text) ? "0px" : `${px * em}px`;
-  return /[\u1780-\u17ff]/.test(text) ? text : text.toUpperCase();
+/** Phonk's layers, front first, as the design has them. */
+export const PHONK_ORDER: PhonkPart[] = ["spectrum", "credit", "eyebrow", "cover"];
+/** The layers as they are drawn, front first: as you moved them, each one once. */
+export const phonkOrder = (look: Look): PhonkPart[] => {
+  const own = (look.phonk?.order ?? []).filter((id, i, list) => PHONK_ORDER.includes(id) && list.indexOf(id) === i);
+  return [...own, ...PHONK_ORDER.filter((id) => !own.includes(id))];
+};
+
+type TextPart = "title" | "list" | "credit";
+/**
+ * One of the three texts, ready to draw: its letters, size and place. It is made smaller to fit its
+ * place, so a long name stays whole; with a size of your own only the video's width limits it.
+ */
+const lineOf = (
+  ctx: Ctx,
+  part: TextPart,
+  raw: string,
+  type: Typography,
+  khmerFont: Look["khmerFont"],
+  tall: boolean,
+) => {
+  const { W, H, size, y, cx } = geometry(tall);
+  const style = type[part];
+  const text = cased(raw, style.case);
+  // The corner line is under the card in 9:16, a little larger.
+  const px = style.size * (part === "credit" && tall ? 15 / 11 : 1);
+  const own = style.fit === false;
+  const room = own ? W - 40 : part === "title" ? size - 40 : part === "list" ? size - 50 : tall ? size - 10 : 300;
+  // Khmer is not spaced apart by the design, only by you.
+  const gap = isKhmer(text) && style.letterSpacing === PHONK_TYPE[part].letterSpacing ? 0 : style.letterSpacing;
+  const use = (at: number) => {
+    ctx.font = fontOf(ctx, style, at, family(khmerFont), part === "title" ? 700 : part === "list" ? 500 : 600).css;
+    ctx.letterSpacing = `${(at * gap) / 100}px`;
+  };
+  use(px);
+  const at = px * clamp(room / Math.max(1, ctx.measureText(text).width), 0.4, 1);
+  use(at);
+  const shown = ellipsis(ctx, text, room + 0.5);
+  const right = part === "credit" && !tall;
+  const width = ctx.measureText(shown).width;
+  // Moved apart in 16:9 and 9:16, and never out of the video.
+  const by = tall ? (type.tall ?? {}) : type;
+  const x = (right ? W - 26 : cx) + (by[`${part}X`] ?? 0);
+  const mid = part === "title" ? y + size - 32 : part === "list" ? y + size - 64 : tall ? y + size + 49 : H - 33;
+  const [left, end] = right ? [width, 0] : [width / 2, width / 2];
+  return {
+    style,
+    text: shown,
+    size: at,
+    width,
+    align: right ? ("right" as const) : ("center" as const),
+    x: clamp(x, left + 10, W - end - 10),
+    y: clamp(mid + (by[`${part}Y`] ?? 0), at * 0.8, H - at * 0.8),
+  };
+};
+type Line = ReturnType<typeof lineOf>;
+const boxOf = (l: Line) => ({
+  x: (l.align === "right" ? l.x - l.width : l.x - l.width / 2) - 6,
+  y: l.y - l.size * 0.8,
+  w: l.width + 12,
+  h: l.size * 1.6,
+});
+/** Fills a text and, when the style has one, its outline; the font is the one lineOf left set. */
+const writeLine = (ctx: Ctx, l: Line) => {
+  const style: TextStyle = l.style;
+  ctx.textAlign = l.align;
+  if (style.stroke > 0 && (style.strokeWidth ?? 1) > 0) {
+    ctx.strokeStyle = rgba(style.strokeColor ?? "#000000", style.stroke);
+    ctx.lineWidth = (style.strokeWidth ?? 1) * (style.strokeAlign === "outside" ? 2 : 1);
+    ctx.lineJoin = "round";
+    ctx.strokeText(l.text, l.x, l.y);
+    ctx.shadowColor = "transparent";
+  }
+  ctx.fillStyle = rgba(style.color ?? "#ffffff", style.opacity ?? 1);
+  ctx.fillText(l.text, l.x, l.y);
+  ctx.shadowColor = "transparent";
+};
+let measurer: Ctx | null = null;
+/** Where the three texts are, in the design's pixels: to pick them in the preview and drag them. */
+export const phonkRects = ({ look, words, layout }: Settings, song: string | undefined) => {
+  const g = (measurer ??= canvas(8, 8).getContext("2d")!);
+  const type = typeOf(look);
+  const at = (part: TextPart, text: string | undefined) =>
+    text?.trim() ? boxOf(lineOf(g, part, text, type, look.khmerFont, layout === "portrait")) : null;
+  return { title: at("title", words.title), list: at("list", song), credit: at("credit", words.subtitle) };
 };
 
 /** The dark at the bottom of the card, behind the words. */
@@ -368,58 +451,34 @@ const pixels = (
 
 /** The song's name and yours at the bottom of the card, over its effects so they stay easy to read. */
 const drawWords = (ctx: Ctx, scene: Scene, index: number, clip: Clip) => {
-  const { settings, songs } = scene;
-  const { words, look } = settings;
-  const { size, x, y, cx } = geometry(isTall(scene));
+  const { words, look } = scene.settings;
   const colour = colourOf(scene);
-  const font = family(look.khmerFont);
+  const type = typeOf(look);
+  const draw = (part: "title" | "list", raw: string | undefined, glow: number, blur: number) => {
+    if (!raw) return;
+    const line = lineOf(ctx, part, raw, type, look.khmerFont, isTall(scene));
+    clip(ctx, part, boxOf(line), () => {
+      ctx.shadowColor = rgba(colour, glow);
+      ctx.shadowBlur = blur * ctx.getTransform().a;
+      writeLine(ctx, line);
+    });
+  };
   ctx.save();
-  ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  const song = songs[index];
-  if (song)
-    clip(ctx, "list", { x, y: y + size - 78, w: size, h: 28 }, () => {
-      ctx.font = `500 15px ${font}`;
-      const text = spaced(ctx, song.title, 15, 0.28);
-      ctx.fillStyle = rgba("#ffd9d9", 0.82);
-      ctx.shadowColor = rgba(colour, 0.8);
-      ctx.shadowBlur = 8 * ctx.getTransform().a;
-      ctx.fillText(ellipsis(ctx, text, size - 50), cx, y + size - 64);
-      ctx.shadowColor = "transparent";
-    });
-  if (words.title)
-    clip(ctx, "title", { x, y: y + size - 52, w: size, h: 40 }, () => {
-      ctx.font = `700 28px ${font}`;
-      const text = spaced(ctx, words.title, 28, 0.32);
-      ctx.fillStyle = "#ffffff";
-      ctx.shadowColor = rgba(colour, 0.9);
-      ctx.shadowBlur = 14 * ctx.getTransform().a;
-      ctx.fillText(ellipsis(ctx, text, size - 40), cx, y + size - 32);
-      ctx.shadowColor = "transparent";
-    });
+  draw("list", scene.songs[index]?.title, 0.8, 8);
+  draw("title", words.title, 0.9, 14);
   ctx.restore();
 };
 
 /** The small line, which stays still while the card jumps. */
 const drawCredit = (ctx: Ctx, scene: Scene, clip: Clip) => {
   const { words, look } = scene.settings;
-  const portrait = isTall(scene);
-  const { W, H, size, x, y, cx } = geometry(portrait);
-  const font = family(look.khmerFont);
+  if (!words.subtitle) return;
   ctx.save();
   ctx.textBaseline = "middle";
   // In the corner; in 9:16 under the card, clear of the buttons TikTok puts at the bottom right.
-  if (words.subtitle) {
-    const px = portrait ? 15 : 11;
-    const line = portrait ? { x, y: y + size + 34, w: size, h: 30 } : { x: W - 330, y: H - 46, w: 310, h: 26 };
-    clip(ctx, "credit", line, () => {
-      ctx.textAlign = portrait ? "center" : "right";
-      ctx.font = `600 ${px}px ${font}`;
-      const text = spaced(ctx, words.subtitle, px, 0.3);
-      ctx.fillStyle = "rgba(255,255,255,0.72)";
-      ctx.fillText(ellipsis(ctx, text, line.w - 10), portrait ? cx : W - 26, line.y + line.h / 2);
-    });
-  }
+  const line = lineOf(ctx, "credit", words.subtitle, typeOf(look), look.khmerFont, isTall(scene));
+  clip(ctx, "credit", boxOf(line), () => writeLine(ctx, line));
   ctx.restore();
 };
 
@@ -475,130 +534,144 @@ export const drawPhonkLive = (
   };
   ctx.imageSmoothingQuality = "high";
   const photo = photoFor(scene, index) as Pic | null;
-  zoomed(move?.wide ?? 1, move?.tall ?? 1, () => {
-    ctx.drawImage(card, 0, 0, W, H);
-    if (photo && !scene.still && change >= 1)
-      clip(ctx, "panel", { x, y, w: size, h: size }, () => {
-        ctx.beginPath();
-        ctx.roundRect(x, y, size, size, radius);
-        ctx.clip();
-        const song = scene.songs[index];
-        const picture = (negative: boolean) => () =>
-          cardPhoto(
-            photo,
-            song?.frame ?? scene.settings.photo,
-            song?.dim ?? scene.settings.look.dim,
-            colour,
-            size,
-            k,
-            negative,
-          );
-        const drawn = drawCoverEffects(ctx, {
-          box: { x, y, size },
-          plain: picture(false),
-          negative: picture(true),
-          hit,
-          tension: tensionAt(song?.levels, local),
-          t,
-          power: moves.coverPower,
-          effects: moves.cover,
-        });
-        if (drawn) shadeCard(ctx, x, y, size);
-      });
-    drawWords(ctx, scene, index, clip);
-  });
-  if (move && move.ghostAlpha > 0.01)
-    zoomed(move.ghost, move.ghost, () => {
-      // Only the photo: the words stay easy to read.
-      ctx.beginPath();
-      ctx.roundRect(x, y, size, size * 0.76, [radius, radius, 0, 0]);
-      ctx.clip();
-      ctx.globalCompositeOperation = "lighter";
-      ctx.globalAlpha = move.ghostAlpha;
+  const drawCover = () => {
+    zoomed(move?.wide ?? 1, move?.tall ?? 1, () => {
       ctx.drawImage(card, 0, 0, W, H);
+      if (photo && !scene.still && change >= 1)
+        clip(ctx, "panel", { x, y, w: size, h: size }, () => {
+          ctx.beginPath();
+          ctx.roundRect(x, y, size, size, radius);
+          ctx.clip();
+          const song = scene.songs[index];
+          const picture = (negative: boolean) => () =>
+            cardPhoto(
+              photo,
+              song?.frame ?? scene.settings.photo,
+              song?.dim ?? scene.settings.look.dim,
+              colour,
+              size,
+              k,
+              negative,
+            );
+          const drawn = drawCoverEffects(ctx, {
+            box: { x, y, size },
+            plain: picture(false),
+            negative: picture(true),
+            hit,
+            tension: tensionAt(song?.levels, local),
+            t,
+            power: moves.coverPower,
+            effects: moves.cover,
+          });
+          if (drawn) shadeCard(ctx, x, y, size);
+        });
+      drawWords(ctx, scene, index, clip);
     });
+    if (move && move.ghostAlpha > 0.01)
+      zoomed(move.ghost, move.ghost, () => {
+        // Only the photo: the words stay easy to read.
+        ctx.beginPath();
+        ctx.roundRect(x, y, size, size * 0.76, [radius, radius, 0, 0]);
+        ctx.clip();
+        ctx.globalCompositeOperation = "lighter";
+        ctx.globalAlpha = move.ghostAlpha;
+        ctx.drawImage(card, 0, 0, W, H);
+      });
+  };
 
-  clip(ctx, "eyebrow", { x: 0, y: 0, w: W, h: H }, () => {
-    const { push, spin } = scene.still ? { push: 0, spin: 0 } : burstAt(scene.songs[index]?.levels, local);
-    pixels(ctx, { W, H, cx, cy }, colour, t, beat, { push: push * moves.lights, spin: spin * moves.lights });
-  });
-  drawCredit(ctx, scene, clip);
-
-  const jumps = move ?? { x: 0, y: 0, turn: 0, wide: 1, tall: 1 };
-  ctx.translate(cx + jumps.x, cy + jumps.y);
-  ctx.rotate(jumps.turn);
-  ctx.scale(jumps.wide, jumps.tall);
-  ctx.translate(-cx, -cy);
-
-  clip(ctx, "spectrum", { x: x - reach - 14, y, w: size + 2 * (reach + 14), h: size }, () => {
+  const drawLights = () =>
+    clip(ctx, "eyebrow", { x: 0, y: 0, w: W, h: H }, () => {
+      const { push, spin } = scene.still ? { push: 0, spin: 0 } : burstAt(scene.songs[index]?.levels, local);
+      pixels(ctx, { W, H, cx, cy }, colour, t, beat, { push: push * moves.lights, spin: spin * moves.lights });
+    });
+  const drawBars = () => {
     ctx.save();
-    ctx.globalCompositeOperation = "lighter";
-    // Bars on both sides, one for each band, bass at the top, mirrored.
-    const rows = BANDS;
-    const top = y + 24;
-    const step = (size - 48) / rows;
-    const thick = Math.max(2, step * 0.5);
-    ctx.fillStyle = colour;
-    ctx.beginPath();
-    const dots: [number, number, number][] = [];
-    for (let r = 0; r < rows; r++) {
-      // A little of the bars beside it, so the outline is one smooth wave.
-      const v = (level(r - 1) + 2 * level(r) + level(r + 1)) / 4;
-      const long = 5 + v ** 1.4 * reach;
-      const mid = top + r * step + step / 2;
-      for (const side of [-1, 1]) {
-        const edge = side < 0 ? x - 11 : x + size + 11;
-        ctx.rect(side < 0 ? edge - long : edge, mid - thick / 2, long, thick);
-        // Two dotted lines follow the ends of the bars.
-        for (const [gap, alpha] of [
-          [6 + v * 14, 0.9],
-          [12 + v * 34, 0.55],
-        ])
-          dots.push([edge + side * (long + gap), mid, alpha]);
-      }
-    }
-    ctx.shadowColor = colour;
-    ctx.shadowBlur = (10 + 14 * beat) * k;
-    ctx.fill();
-    ctx.shadowBlur = 0;
-    for (const [dx, dy, alpha] of dots) {
-      ctx.globalAlpha = alpha;
-      ctx.fillRect(dx - 1.2, dy - thick / 2, 2.4, thick);
-    }
-    ctx.restore();
+    const jumps = move ?? { x: 0, y: 0, turn: 0, wide: 1, tall: 1 };
+    ctx.translate(cx + jumps.x, cy + jumps.y);
+    ctx.rotate(jumps.turn);
+    ctx.scale(jumps.wide, jumps.tall);
+    ctx.translate(-cx, -cy);
 
-    // Two neon lights, mirrored, that travel round the card between its top and its bottom.
-    const g = 5;
-    const r = radius + g;
-    const half = (side: number) => {
-      const mid = x + size / 2;
-      const edge = mid + side * (size / 2 + g);
+    clip(ctx, "spectrum", { x: x - reach - 14, y, w: size + 2 * (reach + 14), h: size }, () => {
+      ctx.save();
+      ctx.globalCompositeOperation = "lighter";
+      // Bars on both sides, one for each band, bass at the top, mirrored.
+      const rows = BANDS;
+      const top = y + 24;
+      const step = (size - 48) / rows;
+      const thick = Math.max(2, step * 0.5);
+      ctx.fillStyle = colour;
       ctx.beginPath();
-      ctx.moveTo(mid, y - g);
-      ctx.arcTo(edge, y - g, edge, y + size / 2, r);
-      ctx.arcTo(edge, y + size + g, mid, y + size + g, r);
-      ctx.lineTo(mid, y + size + g);
-    };
-    const around = 2 * (size + 2 * g) - 4 * r + Math.PI * r;
-    const light = size * 0.46;
-    // Slow at the top and the bottom, quicker down the sides; one way takes 4 seconds.
-    const go = 0.5 - 0.5 * Math.cos((t * Math.PI) / 4);
-    const start = size * 0.12 + go * (around - light - size * 0.24);
-    ctx.save();
-    ctx.setLineDash([light, around * 2]);
-    ctx.lineDashOffset = -start;
-    ctx.strokeStyle = colour;
-    ctx.shadowColor = colour;
-    for (const side of [-1, 1]) {
-      half(side);
-      ctx.globalAlpha = 0.8 + 0.2 * beat;
-      ctx.lineWidth = 5;
-      ctx.shadowBlur = (34 + 40 * beat) * k;
-      ctx.stroke();
-      ctx.shadowBlur = 10 * k;
-      ctx.stroke();
-    }
+      const dots: [number, number, number][] = [];
+      for (let r = 0; r < rows; r++) {
+        // A little of the bars beside it, so the outline is one smooth wave.
+        const v = (level(r - 1) + 2 * level(r) + level(r + 1)) / 4;
+        const long = 5 + v ** 1.4 * reach;
+        const mid = top + r * step + step / 2;
+        for (const side of [-1, 1]) {
+          const edge = side < 0 ? x - 11 : x + size + 11;
+          ctx.rect(side < 0 ? edge - long : edge, mid - thick / 2, long, thick);
+          // Two dotted lines follow the ends of the bars.
+          for (const [gap, alpha] of [
+            [6 + v * 14, 0.9],
+            [12 + v * 34, 0.55],
+          ])
+            dots.push([edge + side * (long + gap), mid, alpha]);
+        }
+      }
+      ctx.shadowColor = colour;
+      ctx.shadowBlur = (10 + 14 * beat) * k;
+      ctx.fill();
+      ctx.shadowBlur = 0;
+      for (const [dx, dy, alpha] of dots) {
+        ctx.globalAlpha = alpha;
+        ctx.fillRect(dx - 1.2, dy - thick / 2, 2.4, thick);
+      }
+      ctx.restore();
+
+      // Two neon lights, mirrored, that travel round the card between its top and its bottom.
+      const g = 5;
+      const r = radius + g;
+      const half = (side: number) => {
+        const mid = x + size / 2;
+        const edge = mid + side * (size / 2 + g);
+        ctx.beginPath();
+        ctx.moveTo(mid, y - g);
+        ctx.arcTo(edge, y - g, edge, y + size / 2, r);
+        ctx.arcTo(edge, y + size + g, mid, y + size + g, r);
+        ctx.lineTo(mid, y + size + g);
+      };
+      const around = 2 * (size + 2 * g) - 4 * r + Math.PI * r;
+      const light = size * 0.46;
+      // Slow at the top and the bottom, quicker down the sides; one way takes 4 seconds.
+      const go = 0.5 - 0.5 * Math.cos((t * Math.PI) / 4);
+      const start = size * 0.12 + go * (around - light - size * 0.24);
+      ctx.save();
+      ctx.setLineDash([light, around * 2]);
+      ctx.lineDashOffset = -start;
+      ctx.strokeStyle = colour;
+      ctx.shadowColor = colour;
+      for (const side of [-1, 1]) {
+        half(side);
+        ctx.globalAlpha = 0.8 + 0.2 * beat;
+        ctx.lineWidth = 5;
+        ctx.shadowBlur = (34 + 40 * beat) * k;
+        ctx.stroke();
+        ctx.shadowBlur = 10 * k;
+        ctx.stroke();
+      }
+      ctx.restore();
+    });
     ctx.restore();
-  });
+  };
+
+  // Back to front, as the layers are in Layers.
+  const draw = {
+    cover: drawCover,
+    eyebrow: drawLights,
+    credit: () => drawCredit(ctx, scene, clip),
+    spectrum: drawBars,
+  };
+  for (const id of phonkOrder(scene.settings.look).reverse()) draw[id]();
   ctx.restore();
 };

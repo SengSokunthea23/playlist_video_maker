@@ -1,5 +1,5 @@
 import type { Scene } from "../renderer";
-import { BAND_FILL, FOCUS_TYPE, GLASS_TYPE, PLAY_EFFECTS, PLAY_TYPE, type Theme } from "../themes";
+import { BAND_FILL, FOCUS_TYPE, GLASS_TYPE, PHONK_TYPE, PLAY_EFFECTS, PLAY_TYPE, type Theme } from "../themes";
 import { FPS, clock } from "../audio";
 import type {
   LayerClip,
@@ -196,7 +196,14 @@ export const layoutPlay = (look: Look) => {
 export const typeOf = (look: Look): Typography => {
   const own = look.type as Partial<Typography> | undefined;
   // Each template has its own design to fall back on.
-  const base = look.design === "focus" ? FOCUS_TYPE : look.design === "glass" ? GLASS_TYPE : PLAY_TYPE;
+  const base =
+    look.design === "focus"
+      ? FOCUS_TYPE
+      : look.design === "glass"
+        ? GLASS_TYPE
+        : look.design === "phonk"
+          ? PHONK_TYPE
+          : PLAY_TYPE;
   const style = (key: "title" | "credit" | "list"): TextStyle =>
     typeof own?.[key] === "object" ? { ...base[key], ...own[key] } : base[key];
   return {
@@ -209,6 +216,7 @@ export const typeOf = (look: Look): Typography => {
     titleY: own?.titleY ?? 0,
     listX: own?.listX ?? 0,
     listY: own?.listY ?? 0,
+    ...(own?.tall ? { tall: own.tall } : {}),
   };
 };
 
@@ -257,9 +265,11 @@ const APP_FONTS: Record<string, string> = {
 };
 
 export const fontOf = (ctx: Ctx, style: TextStyle, px: number, appFont: string, appWeight: number) => {
-  const find = (font = "") => {
-    const name = APP_FONTS[font.trim().toLowerCase()] ?? font.trim();
-    return name ? findFont(ctx, name) : null;
+  const find = (font = ""): Found => {
+    const name = font.trim();
+    // The app's own fonts are always there; looked for before they have loaded, they would seem missing.
+    const app = APP_FONTS[name.toLowerCase()];
+    return app ? { style: "", family: app } : name ? findFont(ctx, name) : null;
   };
   const own = find(style.font);
   // An English font goes first: it has no Khmer letters, so the browser takes those from the next font.

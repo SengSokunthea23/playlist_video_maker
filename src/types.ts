@@ -101,16 +101,22 @@ export type Look = {
     jump?: number;
     power?: number;
     effects?: PhonkEffect[];
+    /** How much the background moves softly with the notes (guitar, piano, voice) between the hits, 0–1.5. */
+    sway?: number;
     coverPower?: number;
     cover?: PhonkCoverEffect[];
     /** How far the squares of light burst out on a hit, 0–1.5. */
     lights?: number;
+    /** Its layers, front first, when moved in Layers. Without it: PHONK_ORDER. */
+    order?: PhonkPart[];
   };
   /** Play Card 9:16 only: an album poster, or one song card. Without it: "album". */
   tall?: "card" | "album";
   /** Cover flow and STHEA AI Song only: background lights that jump with the music. Without it: "strong". */
   lights?: "off" | "soft" | "strong";
 };
+/** Phonk's layers that can go in front of or behind each other. */
+export type PhonkPart = "spectrum" | "credit" | "eyebrow" | "cover";
 /**
  * How one piece of text looks, named and measured as in a design tool. Sizes are in the
  * 1280 × 720 design's pixels, so the numbers match the design file; the video draws them 1.5 × larger.
@@ -133,9 +139,12 @@ export type TextStyle = {
   strokeAlign?: "outside" | "center";
   /** Font for English letters and numbers; Khmer stays in `font`. Empty: `font` for everything. */
   latinFont?: string;
-  /** Glass List title: as wide as the glass panel (true, the default) or the size you set (false). */
+  /**
+   * Glass List title: as wide as the glass panel (true, the default) or the size you set (false).
+   * Phonk's texts: made smaller to fit their place (the default), or the size you set (false).
+   */
   fit?: boolean;
-  /** Glass List: the letters' colour, #rrggbb, and opacity 0–1. Without them: white, fully seen. */
+  /** Glass List and Phonk: the letters' colour, #rrggbb, and opacity 0–1. Without them: white, fully seen. */
   color?: string;
   opacity?: number;
   /** Letter case, as a design tool sets it: as typed, UPPER, lower or Each Word Capitalized. Without it: as the template draws it. */
@@ -177,6 +186,8 @@ export type Typography = {
   /** Moves the whole song list from its place, in design pixels: + is right and down. */
   listX?: number;
   listY?: number;
+  /** Phonk: how far its texts are moved in 9:16, apart from 16:9. */
+  tall?: Partial<Record<`${"title" | "credit" | "list"}${"X" | "Y"}`, number>>;
 };
 
 /**

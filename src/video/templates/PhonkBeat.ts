@@ -20,6 +20,7 @@ export const PHONK_EFFECTS: [PhonkEffect, string][] = [
 export const PHONK_BEAT = {
   jump: 1,
   power: 1,
+  sway: 1,
   effects: PHONK_EFFECTS.map(([id]) => id),
   coverPower: 1,
   cover: COVER_START,
@@ -111,6 +112,100 @@ export const burstAt = (levels: Uint8Array | undefined, frame: number) => {
   }
   return burst;
 };
+
+type Notes = { frames: number[]; force: number[]; loud: Float32Array };
+const foundNotes = new WeakMap<Uint8Array, Notes>();
+/**
+ * The notes of a song above its bass: guitar, piano, melody and voice, from about 230 Hz up. A note
+ * is a moment some of these bands jump up together. Also how loud they are at each frame, averaged
+ * over about a second. Found once for each song.
+ */
+export const notesOf = (levels: Uint8Array): Notes => {
+  const kept = foundNotes.get(levels);
+  if (kept) return kept;
+  const [from, to] = [7, 25];
+  const count = Math.floor(levels.length / BANDS);
+  const at = (f: number, b: number) => (f < 0 ? 0 : levels[f * BANDS + b] / 255);
+  const rise = new Float32Array(count);
+  const sum = new Float32Array(count + 1);
+  for (let f = 0; f < count; f++) {
+    let level = 0;
+    for (let b = from; b < to; b++) {
+      level += at(f, b) / (to - from);
+      rise[f] += Math.max(0, at(f, b) - Math.min(at(f - 1, b), at(f - 2, b))) / (to - from);
+    }
+    sum[f + 1] = sum[f] + level;
+  }
+  const loud = Float32Array.from({ length: count }, (_, f) => {
+    const [a, b] = [Math.max(0, f - 12), Math.min(count, f + 13)];
+    return (sum[b] - sum[a]) / (b - a);
+  });
+  const peaks: number[] = [];
+  for (let f = 0; f < count; f++) {
+    if (rise[f] < 0.018) continue;
+    let top = true;
+    for (let d = 1; d <= 3 && top; d++) top = rise[f] > (rise[f - d] ?? 0) && rise[f] >= (rise[f + d] ?? 0);
+    if (top) peaks.push(f);
+  }
+  // Beside the usual note of the song, not its loudest: soft playing still moves the picture.
+  const sorted = peaks.map((f) => rise[f]).sort((a, b) => a - b);
+  const usual = sorted[Math.floor(sorted.length * 0.6)] ?? 1;
+  const notes: Notes = { frames: [], force: [], loud };
+  for (const f of peaks) {
+    notes.frames.push(Math.max(0, f - 1));
+    notes.force.push(clamp(rise[f] / usual, 0.35, 1));
+  }
+  foundNotes.set(levels, notes);
+  return notes;
+};
+
+/**
+ * The background between the hits: a slow sway that is never quite still, wider while the music is
+ * louder, and a small jerk with a little light on each note. Smooth: the last few notes add up.
+ */
+export const swayAt = (levels: Uint8Array | undefined, frame: number, amount: number) => {
+  if (!levels || amount <= 0) return null;
+  const { frames, force, loud } = notesOf(levels);
+  if (!loud.length) return null;
+  const t = frame / FPS;
+  // From rest at the start of a song and back to rest at its end, so songs join without a jump.
+  const ends = clamp(Math.min(t, loud.length / FPS - t) / 1.5);
+  const f = clamp(frame, 0, loud.length - 1);
+  const before = Math.floor(f);
+  const heard = loud[before] + (loud[Math.min(loud.length - 1, before + 1)] - loud[before]) * (f - before);
+  const wide = ends * amount * (0.6 + 0.8 * clamp(heard * 2));
+  const move = {
+    x: 7 * wide * Math.sin(t * 0.9),
+    y: 4.5 * wide * Math.sin(t * 0.67 + 0.8),
+    turn: 0.003 * wide * Math.sin(t * 0.51),
+    // Always a little larger than the video, so no edge shows.
+    zoom: 1 + 0.055 * amount,
+    glow: 0,
+  };
+  for (let i = passed(frames, frame) - 1; i >= 0; i--) {
+    const ago = (frame - frames[i]) / FPS;
+    if (ago > 1.2) break;
+    const jerk = ends * amount * force[i] * (1 - Math.exp(-28 * ago)) * Math.exp(-5.5 * ago);
+    // Each note pushes its own way, and the picture swings back past its place once.
+    const way = rand(i + 0.5) * Math.PI * 2;
+    const swing = Math.cos(ago * 13);
+    move.x += 13 * jerk * swing * Math.cos(way);
+    move.y += 8 * jerk * swing * Math.sin(way);
+    move.turn += 0.004 * jerk * swing * (i % 2 ? 1 : -1);
+    move.zoom += 0.016 * jerk;
+    move.glow += jerk;
+  }
+  // Fast runs of notes add up only so far.
+  const far = Math.hypot(move.x / 18, move.y / 11) / amount;
+  if (far > 1) {
+    move.x /= far;
+    move.y /= far;
+  }
+  move.turn = clamp(move.turn, -0.008 * amount, 0.008 * amount);
+  move.glow = clamp(move.glow);
+  return move;
+};
+export type Sway = NonNullable<ReturnType<typeof swayAt>>;
 
 /** How near the next hit is: 0 long before it, up to its force just before it, then 0 again. */
 export const tensionAt = (levels: Uint8Array | undefined, frame: number) => {
@@ -327,7 +422,7 @@ const zigzag = (ctx: Ctx, back: HTMLCanvasElement, W: number, H: number, cy: num
 let stage: HTMLCanvasElement | null = null;
 
 /**
- * The background with its effects. The dots are always there, faint, and come out on a hit; the
+ * The background with its effects, all of it moving softly with the notes (`sway`). The dots are always there, faint, and come out on a hit; the
  * other effects that are on take the hits in turn, so each one can be seen. On a hit they use
  * `clear`, a sharper background, so there is something to see moving.
  */
@@ -341,9 +436,42 @@ export const drawBackEffects = (
   colour: string,
   hit: Hit | null,
   { power, effects }: { power: number; effects: PhonkEffect[] },
+  sway: Sway | null,
 ) => {
+  ctx.save();
+  if (sway) {
+    ctx.translate(W / 2 + sway.x, H / 2 + sway.y);
+    ctx.rotate(sway.turn);
+    ctx.scale(sway.zoom, sway.zoom);
+    ctx.translate(-W / 2, -H / 2);
+  }
   ctx.drawImage(back, 0, 0, W, H);
-  if (power <= 0) return;
+  if (sway && sway.glow > 0.01) {
+    // On a note the photo comes a little out of the blur, with some light.
+    ctx.globalAlpha = 0.4 * sway.glow;
+    ctx.drawImage(clear(), 0, 0, W, H);
+    ctx.globalCompositeOperation = "lighter";
+    ctx.globalAlpha = 0.3 * sway.glow;
+    ctx.drawImage(back, 0, 0, W, H);
+    ctx.globalCompositeOperation = "source-over";
+    ctx.globalAlpha = 1;
+  }
+  if (power > 0) drawHit(ctx, back, clear, hot, { W, H, cy }, colour, hit, { power, effects }, sway?.glow ?? 0);
+  ctx.restore();
+};
+
+/** The dots, and the effect of the hit the song is on. */
+const drawHit = (
+  ctx: Ctx,
+  back: HTMLCanvasElement,
+  clear: () => HTMLCanvasElement,
+  hot: () => HTMLCanvasElement,
+  { W, H, cy }: { W: number; H: number; cy: number },
+  colour: string,
+  hit: Hit | null,
+  { power, effects }: { power: number; effects: PhonkEffect[] },
+  glow: number,
+) => {
   const force = hit ? hit.force * power * Math.exp(-4.2 * hit.ago) : 0;
   const turns = PHONK_EFFECTS.map(([id]) => id).filter(
     (id) => id !== "halftone" && id !== "zigzag" && effects.includes(id),
@@ -371,7 +499,7 @@ export const drawBackEffects = (
     ctx.fillStyle = `rgba(0,0,0,${clamp(0.12 * power + (wave ? 0 : 0.5) * force, 0, 0.6)})`;
     ctx.fillRect(0, 0, W, H);
     ctx.globalCompositeOperation = "lighter";
-    ctx.globalAlpha = clamp(0.13 * power + (wave ? 0 : 0.34) * force, 0, 0.6);
+    ctx.globalAlpha = clamp(0.13 * power + (wave ? 0 : 0.34) * force + 0.12 * glow, 0, 0.6);
     ctx.drawImage(dotsOf(back, W, H, colour), 0, 0, W, H);
   }
   ctx.restore();

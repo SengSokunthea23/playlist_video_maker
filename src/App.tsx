@@ -38,6 +38,7 @@ import {
   PLAY_TYPE,
   FOCUS_TYPE,
   GLASS_TYPE,
+  PHONK_TYPE,
   elementsOf,
   TEMPLATES,
   THEMES,
@@ -71,7 +72,7 @@ import { usePlayer } from "./hooks/usePlayer";
 import { PLAY_GRID, area } from "./video/grid";
 import { autoOf, playLayers, typeOf } from "./video/templates/PlayCard";
 import { titleParts } from "./video/templates/FocusList";
-import { phonkCard } from "./video/templates/PhonkCover";
+import { phonkCard, phonkOrder, phonkRects } from "./video/templates/PhonkCover";
 import { PHONK_EFFECTS, beatOf } from "./video/templates/PhonkBeat";
 import { PHONK_COVER_EFFECTS } from "./video/templates/PhonkCoverEffects";
 import { isVideo, soundOf } from "./utils/videoSound";
@@ -249,11 +250,11 @@ const glassGradientFrom = (colour: string): Gradient => {
   };
 };
 /** A box in the 1280 × 720 design, as a share of the preview. */
-const designPercent = (r: { x: number; y: number; w: number; h: number }) => ({
-  left: `${(r.x / 1280) * 100}%`,
-  top: `${(r.y / 720) * 100}%`,
-  width: `${(r.w / 1280) * 100}%`,
-  height: `${(r.h / 720) * 100}%`,
+const designPercent = (r: { x: number; y: number; w: number; h: number }, W: number, H: number) => ({
+  left: `${(r.x / W) * 100}%`,
+  top: `${(r.y / H) * 100}%`,
+  width: `${(r.w / W) * 100}%`,
+  height: `${(r.h / H) * 100}%`,
 });
 const percent = (r: { x: number; y: number; w: number; h: number }) => ({
   left: `${(r.x / PLAY_GRID.w) * 100}%`,
@@ -1533,6 +1534,7 @@ export const App = () => {
   const editBeat = (change: NonNullable<Look["phonk"]>) => editLook({ phonk: { ...vlook.phonk, ...change } });
   const vtype: Typography = typeOf(vlook);
   const play = vlook.design === "play";
+  const phonk = vlook.design === "phonk";
   /** The settings layer a node of the layers panel belongs to. */
   const selOf = (id: string): EffectLayer | null =>
     id === "photo" || id === "photo-image"
@@ -1978,9 +1980,21 @@ export const App = () => {
   };
   const songIndex = (node: LayerNode) =>
     node.id.startsWith("song-") ? songs.findIndex((s) => s.id === node.id.slice(5)) : -1;
+  /** The layer of Phonk itself that a node is, when it is one that can be moved. */
+  const phonkPart = (node: LayerNode) => (phonk ? phonkOrder(vlook).find((id) => id === node.id) : undefined);
   const moveNode = (node: LayerNode, target: LayerNode, place: Place) => {
     if (node.id.startsWith("el:")) {
       moveEl(node.id.slice(3), target.id.replace(/^el:/, ""), place);
+      return;
+    }
+    const part = phonkPart(node);
+    if (part) {
+      const rest = phonkOrder(vlook).filter((id) => id !== part);
+      const at = rest.findIndex((id) => id === target.id);
+      if (at >= 0) {
+        rest.splice(at + (place === "above" ? 0 : 1), 0, part);
+        editBeat({ order: rest });
+      }
       return;
     }
     const from = songIndex(node);
@@ -1989,9 +2003,11 @@ export const App = () => {
     // Taking the song out moves those after it up one place.
     moveTo(from, (place === "above" ? to : to + 1) - (from < to ? 1 : 0));
   };
-  /** The layers that go up and down: your elements, and the songs where the list is shown. */
+  /** The layers that go up and down: your elements, Phonk's own layers, and the songs where the list is shown. */
   const movableNode = (node: LayerNode) =>
-    node.id.startsWith("el:") || (node.id.startsWith("song-") && !phonk && !isLocked("list"));
+    node.id.startsWith("el:") ||
+    Boolean(phonkPart(node)) ||
+    (node.id.startsWith("song-") && !phonk && !isLocked("list"));
   /**
    * Where a dragged layer goes when let go over a row: a song among the songs; an element beside
    * another, or over the template's own layers to the nearest place it can be: in front of the
@@ -2000,9 +2016,18 @@ export const App = () => {
   const dropSpot = (nodes: LayerNode[], node: LayerNode, over: LayerNode, upper: boolean) => {
     const beside = { target: over, place: upper ? ("above" as const) : ("below" as const) };
     if (node.id.startsWith("song-")) return over.id.startsWith("song-") ? beside : null;
-    if (over.id.startsWith("el:")) return beside;
     const list = nodes[0].children ?? [];
     const at = list.findIndex((n) => n.id === over.id || n.children?.some((c) => c.id === over.id));
+    if (phonkPart(node)) {
+      // One of Phonk's own layers stays among them: above the first or below the last at most.
+      if (phonkPart(over)) return beside;
+      const parts = list.filter(phonkPart);
+      if (at < 0) return null;
+      return at < list.indexOf(parts[0])
+        ? { target: parts[0], place: "above" as const }
+        : { target: phonkPart(list[at]) ? list[at] : parts.at(-1)!, place: "below" as const };
+    }
+    if (over.id.startsWith("el:")) return beside;
     const own = list.findIndex((n) => !n.id.startsWith("el:"));
     const lights = list.findIndex((n) => n.id === "lights");
     if (at < 0 || lights < 0) return null;
@@ -2013,11 +2038,22 @@ export const App = () => {
   };
   /** One place up (1) or down (−1), by the arrows of a row. */
   const stepNode = (node: LayerNode, by: number) => {
-    if (node.id.startsWith("el:")) orderEl(node.id.slice(3), by);
+    const part = phonkPart(node);
+    if (part) {
+      const order = phonkOrder(vlook);
+      const at = order.indexOf(part);
+      [order[at], order[at - by]] = [order[at - by], part];
+      editBeat({ order });
+    } else if (node.id.startsWith("el:")) orderEl(node.id.slice(3), by);
     else moveTo(songIndex(node), songIndex(node) - by);
   };
   const nodeSteps = (node: LayerNode) => {
     if (node.id.startsWith("el:")) return elSteps(node.id.slice(3));
+    const part = phonkPart(node);
+    if (part) {
+      const order = phonkOrder(vlook);
+      return { up: order[0] !== part, down: order.at(-1) !== part };
+    }
     const at = songIndex(node);
     return { up: at > 0, down: at >= 0 && at < songs.length - 1 };
   };
@@ -2155,9 +2191,39 @@ export const App = () => {
       ],
     },
   ];
-  /** Phonk, 16:9 and 9:16: its layers, front first. */
-  const phonk = vlook.design === "phonk";
+  /** Phonk, 16:9 and 9:16: its layers, front first, as you moved them. */
   const phonkSong = songs[current];
+  const phonkParts: LayerNode[] = [
+    {
+      id: "credit",
+      name: vwords.subtitle || "Small line",
+      kind: "text",
+      hide: "credit",
+      edit: vwords.subtitle,
+    },
+    { id: "spectrum", name: "Neon & side bars", kind: "shape", hide: "spectrum" },
+    { id: "eyebrow", name: "Squares of light", kind: "shape", hide: "eyebrow" },
+    {
+      id: "cover",
+      name: "Cover",
+      kind: "group",
+      children: [
+        { id: "title", name: vwords.title || "Name", kind: "text", hide: "title", edit: vwords.title },
+        ...(phonkSong
+          ? [
+              {
+                id: `song-${phonkSong.id}`,
+                name: phonkSong.title,
+                kind: "text" as const,
+                hide: "list",
+                edit: phonkSong.title,
+              },
+            ]
+          : []),
+        { id: "panel", name: "Cover photo", kind: "image", hide: "panel" },
+      ],
+    },
+  ];
   const phonkNodes: LayerNode[] = [
     {
       id: "page",
@@ -2168,35 +2234,7 @@ export const App = () => {
           .reverse()
           .filter((e) => !e.behind)
           .map(elementNode),
-        {
-          id: "credit",
-          name: vwords.subtitle || "Small line",
-          kind: "text",
-          hide: "credit",
-          edit: vwords.subtitle,
-        },
-        { id: "spectrum", name: "Neon & side bars", kind: "shape", hide: "spectrum" },
-        { id: "eyebrow", name: "Squares of light", kind: "shape", hide: "eyebrow" },
-        {
-          id: "cover",
-          name: "Cover",
-          kind: "group",
-          children: [
-            { id: "title", name: vwords.title || "Name", kind: "text", hide: "title", edit: vwords.title },
-            ...(phonkSong
-              ? [
-                  {
-                    id: `song-${phonkSong.id}`,
-                    name: phonkSong.title,
-                    kind: "text" as const,
-                    hide: "list",
-                    edit: phonkSong.title,
-                  },
-                ]
-              : []),
-            { id: "panel", name: "Cover photo", kind: "image", hide: "panel" },
-          ],
-        },
+        ...phonkOrder(vlook).flatMap((id) => phonkParts.filter((n) => n.id === id)),
         {
           id: "lights",
           name: "Behind the cover",
@@ -2264,30 +2302,51 @@ export const App = () => {
       ],
     },
   ];
-  /** Glass List: where its title, bottom line and song list are, to pick and drag them in the preview. */
+  /** Glass List and Phonk: where the title, the line and the song list (or name) are, to pick and drag them in the preview. */
   type GlassPart = "title" | "credit" | "list";
-  const glassBoxes = glassWide ? glassRects({ ...settings, look: vlook, words: vwords }, songs.length) : null;
+  const boxed = glassWide || phonk;
+  const boxSettings = { ...settings, look: vlook, words: vwords };
+  const glassBoxes = glassWide
+    ? glassRects(boxSettings, songs.length)
+    : phonk
+      ? phonkRects(boxSettings, phonkSong?.title)
+      : null;
+  /** The part's layer in Layers: Phonk shows the name of the song playing. */
+  const partNode = (id: GlassPart) => (phonk && id === "list" && phonkSong ? `song-${phonkSong.id}` : id);
   const glassAt = (x: number, y: number): GlassPart | null =>
     (["title", "credit", "list"] as const).find((id) => {
       const r = glassBoxes?.[id];
       return (
-        r && !vlook.hidden?.includes(id) && !isLocked(id) && x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h
+        r &&
+        !vlook.hidden?.includes(id) &&
+        !isLocked(partNode(id)) &&
+        x >= r.x &&
+        x <= r.x + r.w &&
+        y >= r.y &&
+        y <= r.y + r.h
       );
     }) ?? null;
-  /** The Glass List part picked in Layers or the preview; the glass panel moves with its songs. */
-  const glassPicked: GlassPart | null = !glassWide
+  /** The part of Glass List or Phonk picked in Layers or the preview; the glass panel moves with its songs. */
+  const glassPicked: GlassPart | null = !boxed
     ? null
-    : activeNode === "panel"
+    : (glassWide && activeNode === "panel") || (phonk && activeNode.startsWith("song-"))
       ? "list"
       : activeNode === "title" || activeNode === "credit" || activeNode === "list"
         ? activeNode
         : null;
-  const GLASS_NAMES: Record<GlassPart, string> = {
-    title: "Title",
-    credit: "Line at the bottom",
-    list: "Song list and glass",
+  const GLASS_NAMES: Record<GlassPart, string> = phonk
+    ? { title: "Name", credit: "Corner line", list: "Song name" }
+    : { title: "Title", credit: "Line at the bottom", list: "Song list and glass" };
+  /** Phonk keeps the places of its texts in 9:16 apart from those in 16:9. */
+  const tallText = phonk && layout === "portrait";
+  const glassXY = (part: GlassPart) => {
+    const at = tallText ? (vtype.tall ?? {}) : vtype;
+    return [at[`${part}X`] ?? 0, at[`${part}Y`] ?? 0] as const;
   };
-  const glassXY = (part: GlassPart) => [vtype[`${part}X`] ?? 0, vtype[`${part}Y`] ?? 0] as const;
+  const moveText = (part: GlassPart, x: number, y: number) => {
+    const to = { [`${part}X`]: x, [`${part}Y`]: y };
+    editType(tallText ? { tall: { ...vtype.tall, ...to } } : to);
+  };
   /** The Glass List layer whose effects are shown: the one picked in Layers or the preview. */
   const glassFxLayer: EffectLayer | null =
     glassWide && (activeNode === "title" || activeNode === "list" || activeNode === "panel" || activeNode === "photo")
@@ -2317,14 +2376,14 @@ export const App = () => {
       </button>
     </Group>
   );
-  /** Transform, as in a design tool: where a part of Glass List is, moved from its place in the design. */
+  /** Transform, as in a design tool: where a part of Glass List or Phonk is, moved from its place in the design. */
   const glassTransform = (part: GlassPart) => {
     const [x, y] = glassXY(part);
     return (
       <Group title="Transform">
         <p className="hint small">
-          {GLASS_NAMES[part]}: moved from its place in the design, in the 1280 × 720 design. You can also drag it in the
-          preview.
+          {GLASS_NAMES[part]}: moved from its place in the design, in the {DW} × {DH} design. You can also drag it in
+          the preview.
         </p>
         <div className="pair">
           <NumberField
@@ -2333,7 +2392,7 @@ export const App = () => {
             label="Move right (+) or left (−)"
             unit="px"
             value={x}
-            onChange={(value) => editType({ [`${part}X`]: value })}
+            onChange={(value) => moveText(part, value, y)}
           />
           <NumberField
             id={`move-${part}-y`}
@@ -2341,11 +2400,11 @@ export const App = () => {
             label="Move down (+) or up (−)"
             unit="px"
             value={y}
-            onChange={(value) => editType({ [`${part}Y`]: value })}
+            onChange={(value) => moveText(part, x, value)}
           />
         </div>
         {(x !== 0 || y !== 0) && (
-          <button type="button" className="link" onClick={() => editType({ [`${part}X`]: 0, [`${part}Y`]: 0 })}>
+          <button type="button" className="link" onClick={() => moveText(part, 0, 0)}>
             Back to its place in the design
           </button>
         )}
@@ -3203,7 +3262,7 @@ export const App = () => {
                         ? "crosshair"
                         : hoverEl
                           ? "move"
-                          : !layered || hoverLayer === "photo"
+                          : (!layered && !(boxed && hoverLayer)) || hoverLayer === "photo"
                             ? "grab"
                             : hoverLayer === "credit" || hoverLayer === "title" || hoverLayer === "list"
                               ? "move"
@@ -3240,7 +3299,7 @@ export const App = () => {
                         4 * p.per,
                       ) ??
                       ((layered && layerAt(event.currentTarget, event.clientX, event.clientY)) ||
-                      (glassWide && glassAt(p.x, p.y))
+                      (boxed && glassAt(p.x, p.y))
                         ? null
                         : elementAt(
                             shownElements.filter((e) => e.behind && !e.locked),
@@ -3264,10 +3323,10 @@ export const App = () => {
                       return;
                     }
                     setSelEl(null);
-                    // Glass List: the title, the bottom line and the song list are picked and dragged.
-                    if (glassWide) {
+                    // Glass List and Phonk: the title, the line and the song list (or name) are picked and dragged.
+                    if (boxed) {
                       const hit = glassAt(p.x, p.y);
-                      pick(hit ?? "page");
+                      pick(hit ? partNode(hit) : "page");
                       if (hit) {
                         capture(event);
                         const [cx, cy] = glassXY(hit);
@@ -3321,7 +3380,7 @@ export const App = () => {
                           4 * p.per,
                         )?.id ??
                         ((layered && layerAt(event.currentTarget, event.clientX, event.clientY)) ||
-                        (glassWide && glassAt(p.x, p.y))
+                        (boxed && glassAt(p.x, p.y))
                           ? null
                           : elementAt(
                               shownElements.filter((e) => !e.locked && e.behind),
@@ -3335,22 +3394,16 @@ export const App = () => {
                     }
                     const moving = textDrag.current;
                     if (moving) {
-                      // Preview pixels to the 1280 × 720 design pixels the X and Y boxes use.
-                      const per = 1280 / event.currentTarget.getBoundingClientRect().width;
+                      // Preview pixels to the design pixels the X and Y boxes use.
+                      const per = DW / event.currentTarget.getBoundingClientRect().width;
                       const nx = Math.round(moving.cx + (event.clientX - moving.x) * per);
                       const ny = Math.round(moving.cy + (event.clientY - moving.y) * per);
-                      editType(
-                        moving.which === "title"
-                          ? { titleX: nx, titleY: ny }
-                          : moving.which === "list"
-                            ? { listX: nx, listY: ny }
-                            : { creditX: nx, creditY: ny },
-                      );
+                      moveText(moving.which, nx, ny);
                       return;
                     }
                     if (layered && !drag.current)
                       setHoverLayer(layerAt(event.currentTarget, event.clientX, event.clientY));
-                    if (glassWide && !drag.current) {
+                    if (boxed && !drag.current) {
                       const p = designPoint(event.clientX, event.clientY);
                       setHoverLayer(glassAt(p.x, p.y));
                     }
@@ -3487,9 +3540,11 @@ export const App = () => {
                   <div className="selection" aria-hidden="true">
                     {(hoverLayer === "title" || hoverLayer === "credit" || hoverLayer === "list") &&
                       hoverLayer !== glassPicked &&
-                      glassBoxes[hoverLayer] && <i className="hover" style={designPercent(glassBoxes[hoverLayer]!)} />}
+                      glassBoxes[hoverLayer] && (
+                        <i className="hover" style={designPercent(glassBoxes[hoverLayer]!, DW, DH)} />
+                      )}
                     {glassPicked && glassBoxes[glassPicked] && (
-                      <i className="picked" style={designPercent(glassBoxes[glassPicked]!)}>
+                      <i className="picked" style={designPercent(glassBoxes[glassPicked]!, DW, DH)}>
                         <span>
                           {GLASS_NAMES[glassPicked]} · X {glassXY(glassPicked)[0]} Y {glassXY(glassPicked)[1]}
                         </span>
@@ -3768,7 +3823,7 @@ export const App = () => {
                     />
                   )}
                 </Group>
-                {!(play && portrait) && (
+                {!(play && portrait) && !phonk && (
                   <Group title="Song list">
                     <div className={play && !portrait ? "textxy" : "textone"}>
                       <TextRow
@@ -3812,7 +3867,7 @@ export const App = () => {
                     )}
                   </Group>
                 )}
-                {!play && !glassWide && (
+                {!play && !glassWide && !phonk && (
                   <Group title="Above the bars">
                     <TextRow
                       id="left"
@@ -3830,22 +3885,24 @@ export const App = () => {
                     />
                   </Group>
                 )}
-                {(play || focusWide || glassWide) && (
+                {(play || focusWide || boxed) && (
                   <Group title="Typography">
                     <Options
                       name="text-layer"
                       label="Text"
                       value={layer}
                       options={
-                        focusWide || glassWide
-                          ? TEXT_LAYERS.map(
-                              ([id, name]) =>
-                                [
-                                  id,
-                                  id === "credit" ? (glassWide ? "Line at the bottom" : "Small line") : name,
-                                ] as const,
-                            )
-                          : TEXT_LAYERS
+                        phonk
+                          ? TEXT_LAYERS.map(([id]) => [id, GLASS_NAMES[id]] as const)
+                          : focusWide || glassWide
+                            ? TEXT_LAYERS.map(
+                                ([id, name]) =>
+                                  [
+                                    id,
+                                    id === "credit" ? (glassWide ? "Line at the bottom" : "Small line") : name,
+                                  ] as const,
+                              )
+                            : TEXT_LAYERS
                       }
                       onChange={setLayer}
                     />
@@ -3864,7 +3921,7 @@ export const App = () => {
                           ? layer === "credit"
                             ? "Vast Shadow"
                             : "Tilt Warp"
-                          : glassWide && layer === "credit"
+                          : phonk || (glassWide && layer === "credit")
                             ? "Inter"
                             : vlook.khmerFont === "noto"
                               ? "Noto Sans Khmer"
@@ -3882,25 +3939,31 @@ export const App = () => {
                       value={vstyle.latinFont ?? ""}
                       onChange={(latinFont) => editStyle({ latinFont })}
                     />
-                    <div className={`pair${layer === "list" ? " three" : ""}`}>
+                    <div className={`pair${layer === "list" && !phonk ? " three" : ""}`}>
                       <NumberField
                         id="layer-size"
                         icon="T"
                         label={
-                          layer === "title" && !focusWide
-                            ? glassWide
-                              ? vstyle.fit === false
-                                ? "Size"
-                                : "Size (the title fits the glass width; type a size to use it)"
-                              : "Size (largest; shrinks to fit)"
-                            : "Size"
+                          phonk
+                            ? vstyle.fit === false
+                              ? "Size"
+                              : "Size (shrinks to fit; type a size to use it)"
+                            : layer === "title" && !focusWide
+                              ? glassWide
+                                ? vstyle.fit === false
+                                  ? "Size"
+                                  : "Size (the title fits the glass width; type a size to use it)"
+                                : "Size (largest; shrinks to fit)"
+                              : "Size"
                         }
                         unit="px"
                         min={6}
                         max={200}
                         value={vstyle.size}
-                        // Glass List: typing a size means the title uses it, not the glass width.
-                        onChange={(size) => editStyle(glassWide && layer === "title" ? { size, fit: false } : { size })}
+                        // Typing a size means the text uses it, not the width of the glass or the cover.
+                        onChange={(size) =>
+                          editStyle(phonk || (glassWide && layer === "title") ? { size, fit: false } : { size })
+                        }
                       />
                       <NumberField
                         id="layer-spacing"
@@ -3912,7 +3975,7 @@ export const App = () => {
                         value={vstyle.letterSpacing}
                         onChange={(letterSpacing) => editStyle({ letterSpacing })}
                       />
-                      {layer === "list" && (
+                      {layer === "list" && !phonk && (
                         <NumberField
                           id="layer-line"
                           icon="↕"
@@ -3925,13 +3988,13 @@ export const App = () => {
                         />
                       )}
                     </div>
-                    {glassWide && layer === "title" && (
+                    {(phonk || (glassWide && layer === "title")) && (
                       <Options
                         name="title-fit"
-                        label="Title width"
+                        label={phonk ? "Width" : "Title width"}
                         value={vstyle.fit === false ? "size" : "fit"}
                         options={[
-                          ["fit", "Fit the glass width"],
+                          ["fit", phonk ? "Shrink to fit" : "Fit the glass width"],
                           ["size", "Use the size"],
                         ]}
                         onChange={(value) => editStyle({ fit: value === "fit" })}
@@ -3954,7 +4017,7 @@ export const App = () => {
                         ))}
                       </div>
                     </fieldset>
-                    {glassWide && (
+                    {boxed && (
                       <>
                         <div className="subhead">
                           <span>Colour</span>
@@ -4088,18 +4151,22 @@ export const App = () => {
                       <button
                         type="button"
                         className="link"
-                        title="Sizes are in the 1280 × 720 design."
-                        onClick={() => editLook({ type: focusWide ? FOCUS_TYPE : glassWide ? GLASS_TYPE : PLAY_TYPE })}
+                        title={`Sizes are in the ${DW} × ${DH} design.`}
+                        onClick={() =>
+                          editLook({
+                            type: focusWide ? FOCUS_TYPE : glassWide ? GLASS_TYPE : phonk ? PHONK_TYPE : PLAY_TYPE,
+                          })
+                        }
                       >
                         Reset to design
                       </button>
                     </div>
                   </Group>
                 )}
-                {glassWide && glassTransform(layer)}
+                {boxed && glassTransform(layer)}
                 {glassWide && layer !== "credit" && glassEffectsGroup(layer)}
                 {/* Play Card sets its fonts in Typography, so the font is chosen in one place only. */}
-                {!play && !focusWide && !glassWide && (
+                {!play && !focusWide && !boxed && (
                   <Group title="Font">
                     <Options
                       name="khmer"
@@ -4852,8 +4919,16 @@ export const App = () => {
                     <Group title="Background on the beat">
                       <div id="phonk-back" className="beat">
                         <Slider
+                          id="phonk-sway"
+                          label="Soft move"
+                          max={1.5}
+                          value={beatOf(vlook).sway}
+                          text={`${Math.round(beatOf(vlook).sway * 100)}%`}
+                          onChange={(sway) => editBeat({ sway })}
+                        />
+                        <Slider
                           id="phonk-power"
-                          label="Effects"
+                          label="Bass hits"
                           max={1.5}
                           value={beatOf(vlook).power}
                           text={`${Math.round(beatOf(vlook).power * 100)}%`}
@@ -4878,7 +4953,8 @@ export const App = () => {
                           </div>
                         </fieldset>
                         <p className="hint small">
-                          Zigzag comes on the hardest hits; quake, warp and tear take turns on the others.
+                          Soft move: small moves on guitar, piano and voice. Bass hits: the big effects below, on strong
+                          bass. Zigzag comes on the hardest hits; quake, warp and tear take turns on the others.
                         </p>
                       </div>
                     </Group>
