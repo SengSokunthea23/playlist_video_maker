@@ -60,6 +60,16 @@ export const tracksOf = (look: Look, layout: Settings["layout"]): [TrackLayer, s
       ["list", "Song list"],
       ["photo", "Photo"],
     ];
+  if (design === "phonk")
+    return [
+      ["title", "Name"],
+      ["list", "Song name"],
+      ["credit", "Corner line"],
+      ["spectrum", "Neon & side bars"],
+      ["panel", "Cover card"],
+      ["eyebrow", "Squares of light"],
+      ["photo", "Background"],
+    ];
   if (design === "glass" && wide)
     return [
       ["title", "Title"],

@@ -994,7 +994,7 @@ pre {
   border-radius: 10px;
 }
 .thumbgrid > div > .thumbview canvas {
-  cursor: grab;
+  cursor: default;
   touch-action: none;
 }
 .thumbview span {
@@ -5002,7 +5002,7 @@ dialog.exportdialog {
 .thumbvideo .group:last-child {
   border-bottom: 0;
 }
-/* The choice of picture sits right above its groups. */
+/* The shape sits right above the groups. */
 .thumbsettings {
   gap: 6px;
 }
@@ -5387,4 +5387,16 @@ dialog.uploaddialog {
 }
 .layerrow.drop-in {
   box-shadow: inset 0 0 0 2px #0d99ff;
+}
+
+/* Phonk: its background effects, two in a row, each on or off. */
+.beat-effects > div {
+  grid-template-columns: 1fr 1fr;
+}
+.beat-effects label {
+  padding: 8px 4px;
+}
+.beat {
+  display: grid;
+  gap: 12px;
 }

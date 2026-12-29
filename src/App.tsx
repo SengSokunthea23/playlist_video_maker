@@ -71,6 +71,9 @@ import { usePlayer } from "./hooks/usePlayer";
 import { PLAY_GRID, area } from "./video/grid";
 import { autoOf, playLayers, typeOf } from "./video/templates/PlayCard";
 import { titleParts } from "./video/templates/FocusList";
+import { phonkCard } from "./video/templates/PhonkCover";
+import { PHONK_EFFECTS, beatOf } from "./video/templates/PhonkBeat";
+import { PHONK_COVER_EFFECTS } from "./video/templates/PhonkCoverEffects";
 import { isVideo, soundOf } from "./utils/videoSound";
 import { tracksOf } from "./video/clips";
 
@@ -371,6 +374,8 @@ const GLASS_DEMO = [
   "សន្យាចាំនឹងរស់",
   "ទឹកភ្នែកសាក្សី",
 ];
+/** Names of the demo songs in Phonk. */
+const PHONK_DEMO = ["Midnight Drift", "Red Line Rush", "Ghost Engine", "Neon Revenge", "Dark Avenue", "Burnout City"];
 const loadFonts = () =>
   Promise.all(
     FONTS.map(async ([family, file, weight]) => {
@@ -425,7 +430,7 @@ const PhotoChip = ({ photo }: { photo: ImageBitmap | null }) => {
 
 /** A real frame of the video, small. */
 /** The template designs; each can have its own photo. */
-const DESIGNS = ["classic", "card", "poster", "cover", "sthea", "play", "focus", "glass"] as const;
+const DESIGNS = ["classic", "card", "poster", "cover", "sthea", "play", "focus", "glass", "phonk"] as const;
 const designOf = (look: Look) => look.design ?? "classic";
 /** Where a template keeps its songs, photo, look and words: a copy under its own id, others under the design. */
 const keyOf = (look: Look) => look.slot ?? designOf(look);
@@ -438,7 +443,9 @@ const designName = (design: string) => TEMPLATES.find((t) => designOf(t.look) ==
  */
 const samples: Record<string, Song[]> = {};
 const sampleSongs = (kind: string): Song[] =>
-  (samples[kind] ??= (kind === "focus" ? FOCUS_DEMO : kind === "glass" ? GLASS_DEMO : DEMO_TITLES).map((title, i) => {
+  (samples[kind] ??= (
+    kind === "focus" ? FOCUS_DEMO : kind === "glass" ? GLASS_DEMO : kind === "phonk" ? PHONK_DEMO : DEMO_TITLES
+  ).map((title, i) => {
     const frames = 200 * FPS;
     const levels = new Uint8Array(frames * BANDS);
     for (let k = 0; k < levels.length; k++) {
@@ -725,6 +732,7 @@ export const App = () => {
                 // Focus List is an English template: its demo songs have English names.
                 ...(designAt(d) === "focus" && FOCUS_DEMO[i] ? { title: FOCUS_DEMO[i] } : {}),
                 ...(designAt(d) === "glass" && GLASS_DEMO[i] ? { title: GLASS_DEMO[i] } : {}),
+                ...(designAt(d) === "phonk" && PHONK_DEMO[i] ? { title: PHONK_DEMO[i] } : {}),
               })),
           ]),
         ),
@@ -1509,6 +1517,8 @@ export const App = () => {
       : setSettings((s) => ({ ...s, frames: { ...s.frames, [slot]: { ...frameOf(slot), ...change } } }));
   const editLook = (change: Partial<Look>) =>
     ownSong ? patchSong(ownSong.id, { look: { ...ownSong.look, ...change } }) : setLook(change);
+  /** Phonk: how the cover and the background move with the music. */
+  const editBeat = (change: NonNullable<Look["phonk"]>) => editLook({ phonk: { ...vlook.phonk, ...change } });
   const vtype: Typography = typeOf(vlook);
   const play = vlook.design === "play";
   /** The settings layer a node of the layers panel belongs to. */
@@ -2062,6 +2072,61 @@ export const App = () => {
       ],
     },
   ];
+  /** Phonk, 16:9 and 9:16: its layers, front first. */
+  const phonk = vlook.design === "phonk";
+  const phonkSong = songs[current];
+  const phonkNodes: LayerNode[] = [
+    {
+      id: "page",
+      name: `Phonk · ${layout === "portrait" ? "1080 × 1920" : "1920 × 1080"}`,
+      kind: "frame",
+      children: [
+        ...[...shownElements]
+          .reverse()
+          .filter((e) => !e.behind)
+          .map(elementNode),
+        {
+          id: "credit",
+          name: vwords.subtitle || "Small line",
+          kind: "text",
+          hide: "credit",
+          edit: vwords.subtitle,
+        },
+        { id: "spectrum", name: "Neon & side bars", kind: "shape", hide: "spectrum" },
+        { id: "eyebrow", name: "Squares of light", kind: "shape", hide: "eyebrow" },
+        {
+          id: "cover",
+          name: "Cover",
+          kind: "group",
+          children: [
+            { id: "title", name: vwords.title || "Name", kind: "text", hide: "title", edit: vwords.title },
+            ...(phonkSong
+              ? [
+                  {
+                    id: `song-${phonkSong.id}`,
+                    name: phonkSong.title,
+                    kind: "text" as const,
+                    hide: "list",
+                    edit: phonkSong.title,
+                  },
+                ]
+              : []),
+            { id: "panel", name: "Cover photo", kind: "image", hide: "panel" },
+          ],
+        },
+        {
+          id: "lights",
+          name: "Behind the cover",
+          kind: "group",
+          children: [...shownElements]
+            .reverse()
+            .filter((e) => e.behind)
+            .map(elementNode),
+        },
+        { id: "photo", name: "Background", kind: "image", hide: "photo" },
+      ],
+    },
+  ];
   /** Glass List 16:9: its layers, front first. */
   const glassWide = vlook.design === "glass" && layout === "landscape";
   const glassNodes: LayerNode[] = [
@@ -2444,7 +2509,7 @@ export const App = () => {
   const lockedKeys = [
     ...lockedElements,
     ...(vlook.locked ?? []),
-    ...groupsLocked(layered ? layerNodes : focusWide ? focusNodes : glassWide ? glassNodes : []),
+    ...groupsLocked(layered ? layerNodes : focusWide ? focusNodes : glassWide ? glassNodes : phonk ? phonkNodes : []),
   ];
   /** A template layer locked by itself or with a group it is in. */
   const isLocked = (id: string) => {
@@ -2458,7 +2523,10 @@ export const App = () => {
       }
       return null;
     };
-    return walk(layered ? layerNodes : focusWide ? focusNodes : glassWide ? glassNodes : [], false) ?? false;
+    return (
+      walk(layered ? layerNodes : focusWide ? focusNodes : glassWide ? glassNodes : phonk ? phonkNodes : [], false) ??
+      false
+    );
   };
   /** When the picked track's layer is on screen and how it comes and goes, under its settings. */
   const animationGroup = activeTrack && (
@@ -2740,6 +2808,36 @@ export const App = () => {
                   onMove={moveNode}
                   onHover={(node) => setHoverEl(node?.id.startsWith("el:") ? node.id.slice(3) : null)}
                 />
+              ) : phonk ? (
+                <LayerTree
+                  nodes={phonkNodes}
+                  active={selEl ? `el:${selEl}` : activeNode}
+                  hidden={[...(vlook.hidden ?? []), ...hiddenElements]}
+                  onSelect={(node) => {
+                    selectNode(node);
+                    if (["title", "credit"].includes(node.id) || node.id.startsWith("song-")) setTab("Text");
+                    else if (!node.id.startsWith("el:")) {
+                      setTab("Design");
+                      // The effects of the cover or of the background come into view.
+                      const group =
+                        node.id === "photo" ? "phonk-back" : node.id === "eyebrow" ? "phonk-lights" : "phonk-cover";
+                      if (["photo", "eyebrow", "panel", "cover"].includes(node.id))
+                        setTimeout(
+                          () => document.getElementById(group)?.scrollIntoView({ block: "center", behavior: "smooth" }),
+                          60,
+                        );
+                    }
+                  }}
+                  onToggle={toggleNode}
+                  locked={lockedKeys}
+                  onLock={lockNode}
+                  onRename={renameNode}
+                  onDuplicate={duplicateNode}
+                  movable={(node) => node.id.startsWith("el:")}
+                  holds={(node) => node.id === "lights"}
+                  onMove={moveNode}
+                  onHover={(node) => setHoverEl(node?.id.startsWith("el:") ? node.id.slice(3) : null)}
+                />
               ) : shownElements.length ? (
                 <LayerTree
                   nodes={[{ id: "page", name: "Your elements", kind: "frame", children: elementNodes }]}
@@ -2758,7 +2856,7 @@ export const App = () => {
                 />
               ) : (
                 <p className="empty">
-                  Layers are for the Play Card, Focus List and Glass List templates in YouTube 16:9. Choose one in
+                  Layers are for Play Card, Focus List and Glass List in YouTube 16:9, and for Phonk. Choose one in
                   Templates to edit it layer by layer, as in Figma.
                 </p>
               ))}
@@ -3125,7 +3223,7 @@ export const App = () => {
                       if (hit !== "photo") return;
                     }
                     // A locked photo stays where it is.
-                    if (isLocked("photo")) return;
+                    if (isLocked(phonk ? "panel" : "photo")) return;
                     capture(event);
                     drag.current = { x: event.clientX, y: event.clientY };
                   }}
@@ -3186,10 +3284,12 @@ export const App = () => {
                     const last = drag.current;
                     if (!last || !shownPhoto) return;
                     const rect = event.currentTarget.getBoundingClientRect();
-                    const dx = (event.clientX - last.x) / rect.width;
-                    const dy = (event.clientY - last.y) / rect.height;
+                    // Phonk's photo is on its square card, not over the whole video.
+                    const card = phonk ? phonkCard(layout === "portrait") : null;
+                    const dx = (event.clientX - last.x) / rect.width / (card?.w ?? 1);
+                    const dy = (event.clientY - last.y) / rect.height / (card?.h ?? 1);
                     drag.current = { x: event.clientX, y: event.clientY };
-                    const aspect = layout === "portrait" ? 9 / 16 : 16 / 9;
+                    const aspect = card ? 1 : layout === "portrait" ? 9 / 16 : 16 / 9;
                     const own = songs[current];
                     const shown = (own && photos[own.id]) || shownPhoto;
                     const ratio = shown.width / shown.height;
@@ -3493,7 +3593,7 @@ export const App = () => {
                       <TextRow
                         id="title"
                         icon="T"
-                        label="Artist or playlist name"
+                        label={phonk ? "Name on the card" : "Artist or playlist name"}
                         value={vwords.title}
                         onChange={(title) => editWords({ title })}
                       />
@@ -3524,7 +3624,13 @@ export const App = () => {
                       <TextRow
                         id="subtitle"
                         icon="t"
-                        label={glassWide ? "Line at the bottom" : "Line below the name"}
+                        label={
+                          glassWide
+                            ? "Line at the bottom"
+                            : vlook.design === "phonk"
+                              ? "Corner line"
+                              : "Line below the name"
+                        }
                         value={vwords.subtitle}
                         onChange={(subtitle) => editWords({ subtitle })}
                       />
@@ -3550,7 +3656,7 @@ export const App = () => {
                       )}
                     </div>
                   )}
-                  {!play && !glassWide && (
+                  {!play && !glassWide && !phonk && (
                     <TextRow
                       id="eyebrow"
                       icon="t"
@@ -4396,7 +4502,7 @@ export const App = () => {
                     </p>
                   </Group>
                 )}
-                {show(null) && !focusWide && !glassWide && (
+                {show(null) && !focusWide && !glassWide && !phonk && (
                   <Group title="Layout">
                     {!play && (
                       <Options
@@ -4583,6 +4689,99 @@ export const App = () => {
                       Reset this layer to design
                     </button>
                   </Group>
+                )}
+                {show(null) && phonk && (
+                  <>
+                    <Group title="Cover on the beat">
+                      <div id="phonk-cover" className="beat">
+                        <Slider
+                          id="phonk-jump"
+                          label="Jump"
+                          max={1.5}
+                          value={beatOf(vlook).jump}
+                          text={`${Math.round(beatOf(vlook).jump * 100)}%`}
+                          onChange={(jump) => editBeat({ jump })}
+                        />
+                        <Slider
+                          id="phonk-cover-power"
+                          label="Effects"
+                          max={1.5}
+                          value={beatOf(vlook).coverPower}
+                          text={`${Math.round(beatOf(vlook).coverPower * 100)}%`}
+                          onChange={(coverPower) => editBeat({ coverPower })}
+                        />
+                        <fieldset className="motion-styles beat-effects">
+                          <legend>Cover effects</legend>
+                          <div>
+                            {PHONK_COVER_EFFECTS.map(([id, name]) => (
+                              <label key={id}>
+                                <input
+                                  type="checkbox"
+                                  checked={beatOf(vlook).cover.includes(id)}
+                                  onChange={(event) => {
+                                    const rest = beatOf(vlook).cover.filter((e) => e !== id);
+                                    editBeat({ cover: event.target.checked ? [...rest, id] : rest });
+                                  }}
+                                />
+                                {name}
+                              </label>
+                            ))}
+                          </div>
+                        </fieldset>
+                        <p className="hint small">
+                          They play on the strong hits of the song. Flash, negative and chaos take turns.
+                        </p>
+                      </div>
+                    </Group>
+                    <Group title="Squares of light on the beat">
+                      <div id="phonk-lights" className="beat">
+                        <Slider
+                          id="phonk-lights-move"
+                          label="Burst"
+                          max={1.5}
+                          value={beatOf(vlook).lights}
+                          text={`${Math.round(beatOf(vlook).lights * 100)}%`}
+                          onChange={(lights) => editBeat({ lights })}
+                        />
+                        <p className="hint small">
+                          On strong hits they fly out from the cover, grow and glow, then float back.
+                        </p>
+                      </div>
+                    </Group>
+                    <Group title="Background on the beat">
+                      <div id="phonk-back" className="beat">
+                        <Slider
+                          id="phonk-power"
+                          label="Effects"
+                          max={1.5}
+                          value={beatOf(vlook).power}
+                          text={`${Math.round(beatOf(vlook).power * 100)}%`}
+                          onChange={(power) => editBeat({ power })}
+                        />
+                        <fieldset className="motion-styles beat-effects">
+                          <legend>Background effects</legend>
+                          <div>
+                            {PHONK_EFFECTS.map(([id, name]) => (
+                              <label key={id}>
+                                <input
+                                  type="checkbox"
+                                  checked={beatOf(vlook).effects.includes(id)}
+                                  onChange={(event) => {
+                                    const rest = beatOf(vlook).effects.filter((e) => e !== id);
+                                    editBeat({ effects: event.target.checked ? [...rest, id] : rest });
+                                  }}
+                                />
+                                {name}
+                              </label>
+                            ))}
+                          </div>
+                        </fieldset>
+                        <p className="hint small">
+                          Zigzag comes on the hardest hits; quake, warp and tear take turns on the others.
+                        </p>
+                      </div>
+                    </Group>
+                  </>
                 )}
                 {show(null) && (
                   <Group title="Motion">
@@ -4815,16 +5014,7 @@ export const App = () => {
         </div>
       )}
       {dropping && <div className="drop">Drop songs or a photo</div>}
-      {thumbnail && photo && (
-        <ThumbnailDialog
-          tall={portrait}
-          photo={shownPhoto}
-          photos={photos}
-          songs={songs}
-          video={scene}
-          onClose={() => setThumbnail(false)}
-        />
-      )}
+      {thumbnail && scene && <ThumbnailDialog video={scene} onClose={() => setThumbnail(false)} />}
       {uploading && (
         <UploadDialog
           template={nameOf(slot)}

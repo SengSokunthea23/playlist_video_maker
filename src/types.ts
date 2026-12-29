@@ -37,6 +37,11 @@ export type PanelImage = {
   blend?: "source-over" | "overlay" | "soft-light" | "screen" | "multiply" | "color-dodge" | "luminosity";
 };
 
+/** Phonk: an effect on its background. */
+export type PhonkEffect = "halftone" | "quake" | "warp" | "tear" | "zigzag";
+/** Phonk: an effect on its cover. */
+export type PhonkCoverEffect = "bounce" | "flash" | "negative" | "chaos" | "tension" | "vhs";
+
 export type Look = {
   /** Play Card: a picture filling, or repeated over, the panel behind the song list. */
   panelImage?: PanelImage;
@@ -58,7 +63,7 @@ export type Look = {
   motion?: Partial<Motion>;
   dim: number;
   /** Which layout draws the video. Without it: the classic one. */
-  design?: "classic" | "card" | "poster" | "cover" | "sthea" | "play" | "focus" | "glass";
+  design?: "classic" | "card" | "poster" | "cover" | "sthea" | "play" | "focus" | "glass" | "phonk";
   /**
    * A duplicated template: the key its songs, photo, look and words are kept under, so it changes
    * independently of the template it was copied from. Without it, the key is the design.
@@ -88,6 +93,19 @@ export type Look = {
   elements?: DesignElement[];
   /** Play Card 16:9 only: the gradient laid over the picture behind the playing song. Without it: BAND_FILL. */
   bandFill?: Gradient;
+  /**
+   * Phonk, on the hits of the music: how far the card jumps, how strong the effects are (0–1.5) and
+   * which are on, for the background (`power`, `effects`) and for the cover (`coverPower`, `cover`).
+   */
+  phonk?: {
+    jump?: number;
+    power?: number;
+    effects?: PhonkEffect[];
+    coverPower?: number;
+    cover?: PhonkCoverEffect[];
+    /** How far the squares of light burst out on a hit, 0–1.5. */
+    lights?: number;
+  };
   /** Play Card 9:16 only: an album poster, or one song card. Without it: "album". */
   tall?: "card" | "album";
   /** Cover flow and STHEA AI Song only: background lights that jump with the music. Without it: "strong". */

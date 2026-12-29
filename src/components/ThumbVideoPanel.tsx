@@ -1,3 +1,4 @@
+import type { Look } from "../types";
 import type { ThumbText, ThumbVideo } from "../video/thumbnail";
 import { THEMES } from "../video/themes";
 import { Group } from "./controls";
@@ -5,14 +6,12 @@ import { Group } from "./controls";
 type Pic = ImageBitmap | null;
 
 /** A small picture with its name, a button to choose a file, and ✕ to take it away. */
-export const FileRow = (props: {
+const FileRow = (props: {
   id: string;
   label: string;
   note: string;
   /** Shown in the chip; grey when there is none. */
   picture: Pic;
-  /** Fills the chip, or fits all of it in (for a logo). */
-  fit?: "cover" | "contain";
   button: string;
   onFile: (file: File) => void;
   /** With it, a ✕ button; its words are what it does. */
@@ -33,9 +32,7 @@ export const FileRow = (props: {
         ctx.fillRect(0, 0, el.width, el.height);
         const p = props.picture;
         if (!p) return;
-        const fill = el.width / p.width,
-          all = el.height / p.height;
-        const z = props.fit === "contain" ? Math.min(fill, all) : Math.max(fill, all);
+        const z = Math.max(el.width / p.width, el.height / p.height);
         ctx.drawImage(p, (el.width - p.width * z) / 2, (el.height - p.height * z) / 2, p.width * z, p.height * z);
       }}
     />
@@ -112,6 +109,7 @@ export const newText = (n: number): ThumbText => ({
  */
 export const ThumbVideoPanel = ({
   tv,
+  design,
   videoTitle,
   videoSubtitle,
   own,
@@ -123,6 +121,8 @@ export const ThumbVideoPanel = ({
   onBack,
 }: {
   tv: ThumbVideo;
+  /** The template the video uses. */
+  design: Look["design"];
   videoTitle: string;
   videoSubtitle: string;
   own: Pic;
@@ -193,7 +193,7 @@ export const ThumbVideoPanel = ({
             checked={!tv.hideList}
             onChange={(event) => onChange({ hideList: !event.target.checked || undefined })}
           />
-          <span>Show the song list</span>
+          <span>{design === "phonk" ? "Show the song name" : "Show the song list"}</span>
         </label>
       </Group>
       <Group title="Colour">
@@ -225,26 +225,27 @@ export const ThumbVideoPanel = ({
       <Group title="Pictures">
         <PictureRow
           id="tv-photo"
-          label="Photo card"
+          label="Photo"
           own={Boolean(tv.ownPhoto && own)}
           picture={own}
           onFile={(file) => {
             onPhoto(file);
-            onChange({ ownPhoto: true });
           }}
           onVideo={() => onChange({ ownPhoto: undefined })}
         />
-        <PictureRow
-          id="tv-back"
-          label="Background"
-          own={Boolean(tv.ownBack && back)}
-          picture={back}
-          onFile={(file) => {
-            onBack(file);
-            onChange({ ownBack: true });
-          }}
-          onVideo={() => onChange({ ownBack: undefined })}
-        />
+        {/* Only Play Card has a background picture apart from its photo. */}
+        {design === "play" && (
+          <PictureRow
+            id="tv-back"
+            label="Background"
+            own={Boolean(tv.ownBack && back)}
+            picture={back}
+            onFile={(file) => {
+              onBack(file);
+            }}
+            onVideo={() => onChange({ ownBack: undefined })}
+          />
+        )}
       </Group>
       <Group title="Text layers">
         <div className="tv-texts">

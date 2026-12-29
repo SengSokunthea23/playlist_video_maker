@@ -1,5 +1,5 @@
 import { DEFAULTS, type Template } from "../video/themes";
-import { THUMB_DEFAULTS, type Thumb } from "../video/thumbnail";
+import type { Thumb } from "../video/thumbnail";
 import { SHORT_DEFAULTS, type Short } from "./short";
 import type { Settings, Song } from "../types";
 
@@ -62,8 +62,7 @@ export const loadShort = (): Short => ({ ...SHORT_DEFAULTS, ...read<Short>(SHORT
 export const saveShort = (short: Short) => write(SHORT, short);
 export const loadThumb = (): Thumb => {
   const saved = read<Thumb>(THUMBNAIL);
-  if (!saved) return THUMB_DEFAULTS;
-  return { ...THUMB_DEFAULTS, ...saved, words: { ...THUMB_DEFAULTS.words, ...saved.words } };
+  return { exports: saved?.exports, video: saved?.video };
 };
 export const saveThumb = (thumb: Thumb) => write(THUMBNAIL, thumb);
 
@@ -112,11 +111,10 @@ const sharedFile = (source: string) => {
 };
 export const savePhoto = (blob: Blob) => run("readwrite", (s) => s.put(blob, "photo"));
 export const loadPhoto = () => run<Blob | undefined>("readonly", (s) => s.get("photo"));
-/** The photo and the logo of the thumbnail maker; null takes the picture away. */
+/** The photo and the background of the thumbnail maker; null takes the picture away. */
 /** "photo:<design>" is the own photo of one template design. */
 type PictureKey =
   | "thumb-photo"
-  | "thumb-logo"
   | "thumb-back"
   | "band-photo"
   | `photo:${string}`

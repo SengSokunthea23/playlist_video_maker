@@ -276,6 +276,11 @@ export const TEMPLATES: Template[] = [
     look: { ...base, design: "glass", theme: "emerald", dust: false, type: GLASS_TYPE },
     words: { title: "ចាំមើលពីចម្ងាយ", subtitle: "S-Thea AI Original Song", nowPlaying: "កំពុងស្តាប់" },
   },
+  {
+    name: "Phonk",
+    look: { ...base, design: "phonk", theme: "custom", accent: "#ff2a2a", dust: false },
+    words: { title: "S-THEA", subtitle: "Phonk • Super slowed" },
+  },
 ];
 
 export const DEFAULTS: Settings = {

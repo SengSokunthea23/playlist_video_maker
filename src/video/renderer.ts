@@ -15,6 +15,7 @@ import {
 } from "./templates/PlayerCard";
 import { CoverFlow } from "./templates/CoverFlow";
 import { drawFocusBackground, drawFocusLive, drawFocusStatic } from "./templates/FocusList";
+import { drawPhonkBackground, drawPhonkLive, drawPhonkStatic } from "./templates/PhonkCover";
 import { drawGlassBackground, drawGlassLive, drawGlassStatic } from "./templates/GlassList";
 import {
   PLAY_SPECTRUM,
@@ -199,6 +200,8 @@ export class Renderer {
     const poster = settings.look.design === "poster" && settings.layout === "landscape";
     const focus = settings.look.design === "focus" && settings.layout === "landscape";
     const glassy = settings.look.design === "glass" && settings.layout === "landscape";
+    // Phonk: one card in the middle, in 16:9 and in 9:16.
+    const phonk = settings.look.design === "phonk";
     // Play Card has its own 9:16 layout: one song card.
     const play = settings.look.design === "play" && settings.layout === "landscape";
     const playTall = settings.look.design === "play" && settings.layout === "portrait";
@@ -232,6 +235,9 @@ export class Renderer {
       if (play) drawPlayBackground(ctx, soft);
       else if (album) drawAlbumBackground(ctx, soft);
       else drawPlayTallBackground(ctx, soft);
+    } else if (phonk) {
+      ctx.setTransform(this.scale, 0, 0, this.scale, 0, 0);
+      drawPhonkBackground(ctx, scene, index, frame - from, clip);
     } else if (focus) {
       ctx.setTransform(this.scale, 0, 0, this.scale, 0, 0);
       drawFocusBackground(ctx, scene, index, clip);
@@ -292,13 +298,15 @@ export class Renderer {
         const { soft } = this.photoLayer(scene, w, h, index);
         clip(paint, "panel", whole_, () => drawPlayTallStatic(paint, { scene, index, change, soft, theme }));
       } else if (poster) drawPosterStatic(paint, { scene, index, change, theme, w, h, clip });
+      else if (phonk) drawPhonkStatic(paint, { scene, index, change, clip });
       else if (focus) drawFocusStatic(paint, { scene, index, change, clip });
       else if (glassy) drawGlassStatic(paint, { scene, index, change, clip });
       else this.panel(paint, scene, place, theme, index, change, w, h, clip);
       this.overlay = { key, image };
     }
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.drawImage(this.overlay.image, 0, 0);
+    // Phonk draws its card itself: it jumps with the music.
+    if (!phonk) ctx.drawImage(this.overlay.image, 0, 0);
     ctx.setTransform(this.scale, 0, 0, this.scale, 0, 0);
 
     if (cover) {
@@ -390,6 +398,12 @@ export class Renderer {
         this.spectrum(ctx, levels, { x: 0, width: width / scale, mid: 0 }, theme, settings);
         ctx.restore();
       }
+      return;
+    }
+    if (phonk) {
+      // The squares of light move even before there are songs; the bars need a song's sound.
+      const levels = songs.length ? songs[index].levels.subarray(inSong * BANDS, (inSong + 1) * BANDS) : undefined;
+      drawPhonkLive(ctx, { scene, index, t, change, local: frame - from, levels, card: this.overlay.image, clip });
       return;
     }
     if (focus || glassy) {
