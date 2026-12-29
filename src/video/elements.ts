@@ -221,6 +221,24 @@ export const resized = (o: DesignElement, handle: Handle, dx: number, dy: number
   return { x: ncx - w / 2, y: ncy - h / 2, w, h };
 };
 
+/**
+ * The angle of an element turned about its centre by a drag from `from` to `to`: whole degrees,
+ * from −180 to 180; Shift stops at every 15.
+ */
+export const turned = (
+  o: DesignElement,
+  from: { x: number; y: number },
+  to: { x: number; y: number },
+  snap: boolean,
+) => {
+  const cx = o.x + o.w / 2;
+  const cy = o.y + o.h / 2;
+  const by = Math.atan2(to.y - cy, to.x - cx) - Math.atan2(from.y - cy, from.x - cx);
+  const step = snap ? 15 : 1;
+  const deg = Math.round((o.rotation + (by * 180) / Math.PI) / step) * step;
+  return deg - 360 * Math.ceil((deg - 180) / 360);
+};
+
 /** Where the clips of these elements have them at `t`, as text: the same text, the same picture. */
 export const elementsMotion = (elements: DesignElement[], t: number, total: number) =>
   elements.some((e) => e.clip)

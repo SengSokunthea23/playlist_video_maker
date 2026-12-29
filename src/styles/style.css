@@ -3580,6 +3580,37 @@ button.tl-name:hover:not(:disabled) {
 .el-handle.w {
   cursor: ew-resize;
 }
+/* Just outside a corner: a drag turns the element, as in Figma */
+.el-turn {
+  position: absolute;
+  width: 26px;
+  height: 26px;
+  pointer-events: auto;
+  touch-action: none;
+}
+.el-turn.nw,
+.el-turn.sw,
+.el-turn.w {
+  right: calc(100% - 4px);
+}
+.el-turn.ne,
+.el-turn.se,
+.el-turn.e {
+  left: calc(100% - 4px);
+}
+.el-turn.nw,
+.el-turn.ne {
+  bottom: calc(100% - 4px);
+}
+.el-turn.sw,
+.el-turn.se {
+  top: calc(100% - 4px);
+}
+.el-turn.w,
+.el-turn.e {
+  top: 50%;
+  margin-top: -13px;
+}
 .el-size {
   position: absolute;
   top: calc(100% + 8px);
@@ -5373,8 +5404,13 @@ dialog.uploaddialog {
 }
 
 /* Dragging a layer up or down in Layers: a blue line where it will go, as in Figma. */
-.layerrow[draggable="true"] {
-  cursor: grab;
+.layertree.sorting,
+.layertree.sorting * {
+  cursor: grabbing;
+  user-select: none;
+}
+.layertree.sorting .layerrow .steps {
+  display: none;
 }
 .layerrow.dragging {
   opacity: 0.45;
@@ -5387,6 +5423,43 @@ dialog.uploaddialog {
 }
 .layerrow.drop-in {
   box-shadow: inset 0 0 0 2px #0d99ff;
+}
+
+/* The arrows that move a layer one place, shown while the mouse is on its row */
+.layerrow .steps {
+  flex: none;
+  display: none;
+}
+.layerrow:hover .steps,
+.layerrow:focus-within .steps {
+  display: flex;
+}
+.layerrow .steps button {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 26px;
+  min-height: 0;
+  padding: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--quiet);
+}
+.layerrow .steps button:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--ink);
+}
+.layerrow .steps button:disabled {
+  opacity: 0.3;
+}
+.layerrow .steps svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 /* Phonk: its background effects, two in a row, each on or off. */

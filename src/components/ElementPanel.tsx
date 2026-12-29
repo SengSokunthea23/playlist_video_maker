@@ -63,8 +63,7 @@ const Paint = ({
  */
 export const ElementPanel = ({
   element: e,
-  index,
-  count,
+  steps,
   onChange,
   onText,
   onOrder,
@@ -74,8 +73,8 @@ export const ElementPanel = ({
   onClose,
 }: {
   element: DesignElement;
-  index: number;
-  count: number;
+  /** Whether it can go forward or back one place. */
+  steps: { up: boolean; down: boolean };
   onChange: (change: Partial<DesignElement>) => void;
   /** Text and its size change its box, which the app measures. */
   onText: (change: Pick<DesignElement, "text" | "size" | "bold">) => void;
@@ -321,10 +320,10 @@ export const ElementPanel = ({
 
       <Group title="Layer">
         <div className="el-actions">
-          <button type="button" disabled={index >= count - 1} onClick={() => onOrder(1)}>
+          <button type="button" disabled={!steps.up} onClick={() => onOrder(1)}>
             Bring forward
           </button>
-          <button type="button" disabled={index <= 0} onClick={() => onOrder(-1)}>
+          <button type="button" disabled={!steps.down} onClick={() => onOrder(-1)}>
             Send backward
           </button>
           <button type="button" onClick={onDuplicate}>

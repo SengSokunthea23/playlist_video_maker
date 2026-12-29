@@ -23,7 +23,7 @@ import { BackgroundPanel } from "./components/BackgroundPanel";
 import { PanelImagePanel } from "./components/PanelImagePanel";
 import { UploadDialog } from "./components/UploadDialog";
 import { SHAPES, Toolbar, type Tool } from "./components/Toolbar";
-import { type Handle, elementAt, resized, textHeight } from "./video/elements";
+import { type Handle, elementAt, resized, textHeight, turned } from "./video/elements";
 import { family, fullTitle } from "./utils/draw";
 import { openPhoto } from "./utils/photo";
 import { Renderer, type Scene, songAt, totalFrames } from "./video/renderer";
@@ -270,6 +270,16 @@ const LAYER_LIST: [EffectLayer | null, string, string][] = [
   ["title", "Title", "T"],
   ["list", "Song list", "≡"],
 ];
+
+/** The corners an element is turned by, just outside its handles, and which way each one's arrow bends. */
+const TURN_CORNERS: Partial<Record<Handle, number>> = { nw: 0, ne: 90, se: 180, sw: 270 };
+const TURN_ENDS: Partial<Record<Handle, number>> = { w: -45, e: 135 };
+/** The bent arrow of a design tool's rotate cursor, turned with the element. */
+const turnCursor = (deg: number) => {
+  const path = "M6 18A12 12 0 0 1 18 6M3 15l3 4 3-4M15 3l4 3-4 3";
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round"><g transform="rotate(${Math.round(deg)} 12 12)"><path d="${path}" stroke="#fff" stroke-width="4.5"/><path d="${path}" stroke="#000" stroke-width="2"/></g></svg>`;
+  return `url("data:image/svg+xml,${encodeURIComponent(svg)}") 12 12, grab`;
+};
 
 /** Keeps the pointer for a drag; a pointer the browser no longer knows is simply not kept. */
 const capture = (event: React.PointerEvent<Element>) => {
@@ -611,13 +621,15 @@ export const App = () => {
   const [tool, setTool] = useState<Tool>("move");
   const [selEl, setSelEl] = useState<string | null>(null);
   const [hoverEl, setHoverEl] = useState<string | null>(null);
+  /** While an element is turned by a corner, its angle shows in place of its size. */
+  const [turning, setTurning] = useState(false);
   // A layer just picked shows its settings from the top, wherever the panel was scrolled to.
   useEffect(() => {
     if (selEl) document.getElementById("tab-panel")?.scrollTo({ top: 0 });
   }, [selEl]);
   const [elPics, setElPics] = useState<Record<string, ImageBitmap>>({});
   const elDrag = useRef<{
-    mode: "create" | "move" | "resize";
+    mode: "create" | "move" | "resize" | "turn";
     id: string;
     handle?: Handle;
     x: number;
@@ -1700,20 +1712,40 @@ export const App = () => {
     const el = elementsNow.current.find((e) => e.id === id);
     if (el) copyEl(el, 10);
   };
-  /** Moves an element one place forward (1) or back (−1) among those of this shape of video. */
+  /** The elements of this shape of video as they are drawn, back first: those behind the words, then the others. */
+  const stackOf = (list: DesignElement[]) => {
+    const here = list.filter((e) => e.layout === layout);
+    return [...here.filter((e) => e.behind), ...here.filter((e) => !e.behind)];
+  };
+  const elStack = stackOf(allElements);
+  /** Whether an element can go forward or back one place. */
+  const elSteps = (id: string) => {
+    const at = elStack.findIndex((e) => e.id === id);
+    const el = elStack[at];
+    return { up: !!el && (at < elStack.length - 1 || !!el.behind), down: !!el && (at > 0 || !el.behind) };
+  };
+  /**
+   * Moves an element one place forward (1) or back (−1). The first of those behind the words goes
+   * in front of the words next, and the last of those in front goes behind them.
+   */
   const orderEl = (id: string, by: number) => {
-    const at = shownElements.findIndex((e) => e.id === id);
-    const other = shownElements[at + by];
-    if (!other) return;
-    const i = allElements.findIndex((e) => e.id === id);
-    const j = allElements.findIndex((e) => e.id === other.id);
-    const next = [...allElements];
-    [next[i], next[j]] = [next[j], next[i]];
+    const list = elementsNow.current;
+    const stack = stackOf(list);
+    const at = stack.findIndex((e) => e.id === id);
+    const el = stack[at];
+    if (!el) return;
+    const other = stack[at + by];
+    if (other && !!other.behind === !!el.behind) [stack[at], stack[at + by]] = [other, el];
+    else if (by > 0 === !!el.behind) stack[at] = { ...el, behind: by < 0 || undefined };
+    else return;
+    const next = [...list.filter((e) => e.layout !== layout), ...stack];
+    elementsNow.current = next;
     setElements(next);
   };
   /**
    * A layer dragged in Layers: above or below another of yours, taking its side of the words
-   * (in front, or in Light & shade), or into Light & shade, at its top.
+   * (in front, or in Light & shade); into Light & shade, at its top; or above the template's first
+   * layer: in front of the words, under the others that are.
    */
   const moveEl = (id: string, targetId: string, place: Place) => {
     const list = elementsNow.current;
@@ -1729,10 +1761,13 @@ export const App = () => {
       at = last < 0 ? 0 : last + 1;
     } else {
       const target = rest.find((e) => e.id === targetId);
-      if (!target) return;
-      behind = Boolean(target.behind);
+      behind = Boolean(target?.behind);
       // Layers lists the front first: above in the list is after it in the drawing order.
-      at = rest.indexOf(target) + (place === "above" ? 1 : 0);
+      if (target) at = rest.indexOf(target) + (place === "above" ? 1 : 0);
+      else {
+        const first = rest.findIndex((e) => !e.behind && e.layout === el.layout);
+        at = first < 0 ? rest.length : first;
+      }
     }
     const next = [...rest.slice(0, at), { ...el, behind }, ...rest.slice(at)];
     elementsNow.current = next;
@@ -1805,6 +1840,9 @@ export const App = () => {
         const size = Math.max(6, Math.round((o.size ?? 48) * (r.h / Math.max(1, o.h))));
         upsert({ ...o, size, x: r.x, y: r.y, ...textBox({ ...o, size }, elFont) });
       } else upsert({ ...o, ...r });
+    } else if (d.mode === "turn") {
+      setTurning(true);
+      upsert({ ...o, rotation: turned(o, d, p, shift) });
     } else if (d.mode === "create" && o.kind !== "text") {
       if (o.kind === "line") {
         let angle = Math.atan2(dy, dx);
@@ -1825,6 +1863,7 @@ export const App = () => {
   const endElementDrag = () => {
     const d = elDrag.current;
     elDrag.current = null;
+    setTurning(false);
     if (!d || d.mode !== "create") return;
     // A click, not a drag: a shape of the usual size, centred where you clicked.
     if (!d.moved && d.orig.kind !== "text") {
@@ -1937,8 +1976,52 @@ export const App = () => {
   const duplicateNode = (node: LayerNode) => {
     if (node.id.startsWith("el:")) duplicateEl(node.id.slice(3));
   };
-  const moveNode = (node: LayerNode, target: LayerNode, place: Place) =>
-    moveEl(node.id.slice(3), target.id.replace(/^el:/, ""), place);
+  const songIndex = (node: LayerNode) =>
+    node.id.startsWith("song-") ? songs.findIndex((s) => s.id === node.id.slice(5)) : -1;
+  const moveNode = (node: LayerNode, target: LayerNode, place: Place) => {
+    if (node.id.startsWith("el:")) {
+      moveEl(node.id.slice(3), target.id.replace(/^el:/, ""), place);
+      return;
+    }
+    const from = songIndex(node);
+    const to = songIndex(target);
+    if (from < 0 || to < 0) return;
+    // Taking the song out moves those after it up one place.
+    moveTo(from, (place === "above" ? to : to + 1) - (from < to ? 1 : 0));
+  };
+  /** The layers that go up and down: your elements, and the songs where the list is shown. */
+  const movableNode = (node: LayerNode) =>
+    node.id.startsWith("el:") || (node.id.startsWith("song-") && !phonk && !isLocked("list"));
+  /**
+   * Where a dragged layer goes when let go over a row: a song among the songs; an element beside
+   * another, or over the template's own layers to the nearest place it can be: in front of the
+   * words, at the top of Light & shade, or at its bottom.
+   */
+  const dropSpot = (nodes: LayerNode[], node: LayerNode, over: LayerNode, upper: boolean) => {
+    const beside = { target: over, place: upper ? ("above" as const) : ("below" as const) };
+    if (node.id.startsWith("song-")) return over.id.startsWith("song-") ? beside : null;
+    if (over.id.startsWith("el:")) return beside;
+    const list = nodes[0].children ?? [];
+    const at = list.findIndex((n) => n.id === over.id || n.children?.some((c) => c.id === over.id));
+    const own = list.findIndex((n) => !n.id.startsWith("el:"));
+    const lights = list.findIndex((n) => n.id === "lights");
+    if (at < 0 || lights < 0) return null;
+    if (at === own && at < lights) return { target: list[own], place: "above" as const };
+    const last = list[lights].children?.at(-1);
+    if (at > lights && last) return { target: last, place: "below" as const };
+    return { target: list[lights], place: "in" as const };
+  };
+  /** One place up (1) or down (−1), by the arrows of a row. */
+  const stepNode = (node: LayerNode, by: number) => {
+    if (node.id.startsWith("el:")) orderEl(node.id.slice(3), by);
+    else moveTo(songIndex(node), songIndex(node) - by);
+  };
+  const nodeSteps = (node: LayerNode) => {
+    if (node.id.startsWith("el:")) return elSteps(node.id.slice(3));
+    const at = songIndex(node);
+    return { up: at > 0, down: at >= 0 && at < songs.length - 1 };
+  };
+  const moving = { movable: movableNode, dropSpot, onMove: moveNode, stepsOf: nodeSteps, onStep: stepNode };
   /** An element as a layer. */
   const elementNode = (e: DesignElement): LayerNode => ({
     id: `el:${e.id}`,
@@ -1951,7 +2034,7 @@ export const App = () => {
   const maskShapes = shownElements.filter((e) => e.kind !== "line" && e.kind !== "text");
   const maskShape = maskShapes.find((e) => e.id === vlook.motionMask?.id) ?? null;
   /** Your elements, front first, as layers. */
-  const elementNodes: LayerNode[] = [...shownElements].reverse().map(elementNode);
+  const elementNodes: LayerNode[] = [...elStack].reverse().map(elementNode);
   /** A layer renamed in place in the layers panel: a song, the title, the line below it or an element. */
   const renameNode = (node: LayerNode, text: string) => {
     if (node.id.startsWith("song-")) {
@@ -2761,9 +2844,7 @@ export const App = () => {
                   onLock={lockNode}
                   onRename={renameNode}
                   onDuplicate={duplicateNode}
-                  movable={(node) => node.id.startsWith("el:")}
-                  holds={(node) => node.id === "lights"}
-                  onMove={moveNode}
+                  {...moving}
                   onHover={(node) => setHoverLayer(node ? (node.id === "credit" ? "credit" : selOf(node.id)) : null)}
                 />
               ) : focusWide ? (
@@ -2783,9 +2864,7 @@ export const App = () => {
                   onLock={lockNode}
                   onRename={renameNode}
                   onDuplicate={duplicateNode}
-                  movable={(node) => node.id.startsWith("el:")}
-                  holds={(node) => node.id === "lights"}
-                  onMove={moveNode}
+                  {...moving}
                   onHover={(node) => setHoverEl(node?.id.startsWith("el:") ? node.id.slice(3) : null)}
                 />
               ) : glassWide ? (
@@ -2803,9 +2882,7 @@ export const App = () => {
                   onLock={lockNode}
                   onRename={renameNode}
                   onDuplicate={duplicateNode}
-                  movable={(node) => node.id.startsWith("el:")}
-                  holds={(node) => node.id === "lights"}
-                  onMove={moveNode}
+                  {...moving}
                   onHover={(node) => setHoverEl(node?.id.startsWith("el:") ? node.id.slice(3) : null)}
                 />
               ) : phonk ? (
@@ -2833,9 +2910,7 @@ export const App = () => {
                   onLock={lockNode}
                   onRename={renameNode}
                   onDuplicate={duplicateNode}
-                  movable={(node) => node.id.startsWith("el:")}
-                  holds={(node) => node.id === "lights"}
-                  onMove={moveNode}
+                  {...moving}
                   onHover={(node) => setHoverEl(node?.id.startsWith("el:") ? node.id.slice(3) : null)}
                 />
               ) : shownElements.length ? (
@@ -2849,9 +2924,7 @@ export const App = () => {
                   onLock={lockNode}
                   onRename={renameNode}
                   onDuplicate={duplicateNode}
-                  movable={(node) => node.id.startsWith("el:")}
-                  holds={(node) => node.id === "lights"}
-                  onMove={moveNode}
+                  {...moving}
                   onHover={(node) => setHoverEl(node?.id.startsWith("el:") ? node.id.slice(3) : null)}
                 />
               ) : (
@@ -3325,6 +3398,33 @@ export const App = () => {
                         .map((e) => <i key={e.id} className="el-hover" style={elStyle(e)} />)}
                     {selElement && (
                       <div className={`el-box${selElement.kind === "line" ? " line" : ""}`} style={elStyle(selElement)}>
+                        {(selElement.locked ? [] : handlesOf(selElement)).map((h) => {
+                          // Just outside a corner, or an end of a line, a drag turns it.
+                          const bend = (selElement.kind === "line" ? TURN_ENDS : TURN_CORNERS)[h];
+                          return bend === undefined ? null : (
+                            <span
+                              key={`turn-${h}`}
+                              className={`el-turn ${h}`}
+                              style={{ cursor: turnCursor(bend + selElement.rotation) }}
+                              onPointerDown={(event) => {
+                                event.stopPropagation();
+                                capture(event);
+                                const p = designPoint(event.clientX, event.clientY);
+                                elDrag.current = {
+                                  mode: "turn",
+                                  id: selElement.id,
+                                  x: p.x,
+                                  y: p.y,
+                                  orig: selElement,
+                                  moved: false,
+                                };
+                              }}
+                              onPointerMove={(event) => dragElement(event.clientX, event.clientY, event.shiftKey)}
+                              onPointerUp={endElementDrag}
+                              onPointerCancel={endElementDrag}
+                            />
+                          );
+                        })}
                         {(selElement.locked ? [] : handlesOf(selElement)).map((h) => (
                           <span
                             key={h}
@@ -3349,9 +3449,11 @@ export const App = () => {
                           />
                         ))}
                         <em className="el-size">
-                          {selElement.kind === "line"
-                            ? `${Math.round(selElement.w)}`
-                            : `${Math.round(selElement.w)} × ${Math.round(selElement.h)}`}
+                          {turning
+                            ? `${Math.round(selElement.rotation)}°`
+                            : selElement.kind === "line"
+                              ? `${Math.round(selElement.w)}`
+                              : `${Math.round(selElement.w)} × ${Math.round(selElement.h)}`}
                         </em>
                       </div>
                     )}
@@ -4017,8 +4119,7 @@ export const App = () => {
             {tab === "Design" && selElement && (
               <ElementPanel
                 element={selElement}
-                index={shownElements.indexOf(selElement)}
-                count={shownElements.length}
+                steps={elSteps(selElement.id)}
                 onChange={(change) => patchEl(selElement.id, change)}
                 onText={(change) => editText(selElement.id, change)}
                 onOrder={(by) => orderEl(selElement.id, by)}

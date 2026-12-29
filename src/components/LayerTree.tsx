@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 /** How a layer is drawn in the list: a frame, a group, an image, text or a shape. */
 export type LayerKind = "frame" | "group" | "image" | "text" | "shape" | "spectrum";
@@ -62,8 +62,16 @@ type Props = {
   onRename?: (node: LayerNode, text: string) => void;
   /** Whether a layer can be dragged up or down the list. */
   movable?: (node: LayerNode) => boolean;
-  /** Whether a group takes a layer dropped on it. */
-  holds?: (node: LayerNode) => boolean;
+  /** Where a layer dragged over the upper or lower half of a row would go; null: nowhere. */
+  dropSpot?: (
+    nodes: LayerNode[],
+    node: LayerNode,
+    over: LayerNode,
+    upper: boolean,
+  ) => { target: LayerNode; place: Place } | null;
+  /** Whether a movable layer can go one place up or down, and the arrows that do it. */
+  stepsOf?: (node: LayerNode) => { up: boolean; down: boolean };
+  onStep?: (node: LayerNode, by: number) => void;
   /** A layer dropped above or below another, or into a group. */
   onMove?: (node: LayerNode, target: LayerNode, place: Place) => void;
 };
@@ -88,19 +96,84 @@ export const LayerTree = ({
   onHover,
   onRename,
   movable,
-  holds,
+  dropSpot,
+  stepsOf,
+  onStep,
   onMove,
 }: Props) => {
   // The layer being dragged, and where it would go.
   const [dragging, setDragging] = useState<LayerNode | null>(null);
-  const [drop, setDrop] = useState<{ id: string; place: Place } | null>(null);
-  const placeAt = (node: LayerNode, event: React.DragEvent<HTMLElement>): Place | null => {
-    if (!dragging || node.id === dragging.id) return null;
-    if (movable?.(node)) {
-      const box = event.currentTarget.getBoundingClientRect();
-      return event.clientY < box.top + box.height / 2 ? "above" : "below";
-    }
-    return holds?.(node) ? "in" : null;
+  const [drop, setDrop] = useState<{ target: LayerNode; place: Place } | null>(null);
+  const list = useRef<HTMLUListElement>(null);
+  /** The latest layers and actions, for a drag that began before they changed. */
+  const now = useRef({ nodes, dropSpot, onMove });
+  now.current = { nodes, dropSpot, onMove };
+  const stopDrag = useRef<(() => void) | null>(null);
+  useEffect(() => () => stopDrag.current?.(), []);
+  /**
+   * Drags a row up or down with the mouse: a blue line shows where it will go, the list scrolls
+   * near its ends, and Esc leaves it where it was.
+   */
+  const startDrag = (event: React.PointerEvent<HTMLElement>, node: LayerNode) => {
+    const from = event.target as Element;
+    // A finger scrolls the list; it has the arrows.
+    if (event.button !== 0 || event.pointerType === "touch" || !onMove || !movable?.(node)) return;
+    if (from.closest("input, .steps, .eye, .caret")) return;
+    const startY = event.clientY;
+    let spot: { target: LayerNode; place: Place } | null = null;
+    let on = false;
+    const find = (nodes: LayerNode[], id: string): LayerNode | undefined => {
+      for (const n of nodes) {
+        const hit = n.id === id ? n : find(n.children ?? [], id);
+        if (hit) return hit;
+      }
+    };
+    const move = (e: PointerEvent) => {
+      if (!on && Math.abs(e.clientY - startY) < 4) return;
+      if (!on) setDragging(node);
+      on = true;
+      e.preventDefault();
+      let box = list.current?.parentElement ?? null;
+      while (box && box.scrollHeight <= box.clientHeight + 1) box = box.parentElement;
+      if (box && box !== document.documentElement) {
+        const r = box.getBoundingClientRect();
+        if (e.clientY < r.top + 28) box.scrollTop -= 10;
+        else if (e.clientY > r.bottom - 28) box.scrollTop += 10;
+      }
+      const row = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>(".layerrow");
+      const over = row && list.current?.contains(row) ? find(now.current.nodes, row.dataset.layer!) : undefined;
+      spot = null;
+      if (row && over && over.id !== node.id) {
+        const r = row.getBoundingClientRect();
+        spot = now.current.dropSpot?.(now.current.nodes, node, over, e.clientY < r.top + r.height / 2) ?? null;
+        if (spot?.target.id === node.id) spot = null;
+      }
+      setDrop(spot);
+    };
+    const stop = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", stop);
+      window.removeEventListener("keydown", key, true);
+      stopDrag.current = null;
+      setDragging(null);
+      setDrop(null);
+    };
+    const end = () => {
+      if (on && spot) now.current.onMove?.(node, spot.target, spot.place);
+      stop();
+    };
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || !on) return;
+      e.stopPropagation();
+      stop();
+    };
+    stopDrag.current?.();
+    stopDrag.current = stop;
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", stop);
+    window.addEventListener("keydown", key, true);
   };
   const [folded, setFolded] = useState<Set<string>>(new Set());
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null);
@@ -130,6 +203,7 @@ export const LayerTree = ({
       const canLock = Boolean(onLock) && node.kind !== "frame";
       const open = !folded.has(node.id);
       const parent = Boolean(node.children?.length);
+      const steps = onStep && movable?.(node) ? stepsOf?.(node) : undefined;
       const row = (
         <li
           key={node.id}
@@ -137,35 +211,12 @@ export const LayerTree = ({
           aria-level={depth + 1}
           aria-selected={active === node.id}
           aria-expanded={parent ? open : undefined}
-          className={`layerrow${active === node.id ? " on" : ""}${off || dimmed ? " off" : ""}${off ? " hidden" : ""}${shut ? " locked" : ""}${inLocked && !own ? " inherit" : ""}${drop?.id === node.id ? ` drop-${drop.place}` : ""}${dragging?.id === node.id ? " dragging" : ""}`}
+          className={`layerrow${active === node.id ? " on" : ""}${off || dimmed ? " off" : ""}${off ? " hidden" : ""}${shut ? " locked" : ""}${inLocked && !own ? " inherit" : ""}${drop?.target.id === node.id ? ` drop-${drop.place}` : ""}${dragging?.id === node.id ? " dragging" : ""}`}
           style={{ paddingLeft: 8 + depth * 16 }}
           onPointerEnter={() => onHover(node)}
           onPointerLeave={() => onHover(null)}
-          draggable={Boolean(onMove && movable?.(node) && editing?.id !== node.id)}
-          onDragStart={(event) => {
-            event.dataTransfer.effectAllowed = "move";
-            event.dataTransfer.setData("text/plain", node.name);
-            setDragging(node);
-          }}
-          onDragOver={(event) => {
-            const place = placeAt(node, event);
-            if (!place) return;
-            event.preventDefault();
-            event.dataTransfer.dropEffect = "move";
-            if (drop?.id !== node.id || drop.place !== place) setDrop({ id: node.id, place });
-          }}
-          onDragLeave={() => setDrop((d) => (d?.id === node.id ? null : d))}
-          onDrop={(event) => {
-            const place = placeAt(node, event);
-            event.preventDefault();
-            if (place && dragging) onMove?.(dragging, node, place);
-            setDrop(null);
-            setDragging(null);
-          }}
-          onDragEnd={() => {
-            setDrop(null);
-            setDragging(null);
-          }}
+          data-layer={node.id}
+          onPointerDown={(event) => startDrag(event, node)}
         >
           {parent ? (
             <button
@@ -221,6 +272,24 @@ export const LayerTree = ({
               <span>{node.name}</span>
             </button>
           )}
+          {steps && editing?.id !== node.id && (
+            <span className="steps">
+              {([1, -1] as const).map((by) => (
+                <button
+                  key={by}
+                  type="button"
+                  disabled={by > 0 ? !steps.up : !steps.down}
+                  aria-label={`Move ${node.name} ${by > 0 ? "up" : "down"}`}
+                  title={by > 0 ? "Move up" : "Move down"}
+                  onClick={() => onStep!(node, by)}
+                >
+                  <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d={by > 0 ? "M5 16l7-8 7 8" : "M5 8l7 8 7-8"} />
+                  </svg>
+                </button>
+              ))}
+            </span>
+          )}
           {canLock && (
             <button
               type="button"
@@ -252,7 +321,7 @@ export const LayerTree = ({
     });
 
   return (
-    <ul className="layertree" role="tree" aria-label="Layers">
+    <ul ref={list} className={`layertree${dragging ? " sorting" : ""}`} role="tree" aria-label="Layers">
       {rows(nodes, 0, false)}
     </ul>
   );
