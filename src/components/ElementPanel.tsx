@@ -1,7 +1,7 @@
-import type { DesignElement, Gradient } from "../types";
+import type { BlendMode, DesignElement, Gradient } from "../types";
 import { GradientEditor } from "./GradientEditor";
 import { EffectsPanel } from "./EffectsPanel";
-import { Group, HexInput, NumberField, Options } from "./controls";
+import { Group, HexInput, NumberField, Options, Slider } from "./controls";
 
 const KIND_NAMES: Record<DesignElement["kind"], string> = {
   rect: "Rectangle",
@@ -11,6 +11,149 @@ const KIND_NAMES: Record<DesignElement["kind"], string> = {
   star: "Star",
   text: "Text",
   image: "Image",
+};
+
+const BLENDS: [BlendMode | "", string][] = [
+  ["", "Default"],
+  ["lighten", "Brighten"],
+  ["screen", "Screen"],
+  ["darken", "Darken"],
+  ["overlay", "Overlay"],
+  ["hard-light", "Hard light"],
+  ["soft-light", "Soft light"],
+  ["color-burn", "Color burn"],
+  ["color-dodge", "Color dodge"],
+  ["multiply", "Multiply"],
+];
+
+/** The six align buttons: across (left, middle, right), then down (top, middle, bottom). */
+const ALIGNS = [
+  ["x", 0, "Align left", "M2 1v14M5 5h9M5 11h6"],
+  ["x", 0.5, "Centre across", "M8 1v14M3 5h10M5 11h6"],
+  ["x", 1, "Align right", "M14 1v14M2 5h9M5 11h6"],
+  ["y", 0, "Align top", "M1 2h14M5 5v9M11 5v6"],
+  ["y", 0.5, "Centre down", "M1 8h14M5 3v10M11 5v6"],
+  ["y", 1, "Align bottom", "M1 14h14M5 2v9M11 5v6"],
+] as const;
+
+/**
+ * Place, size and turn as a video editor's Transform: X and Y from the middle of the video, 100%
+ * scale reaching its edges, and one click to align, fit or fill.
+ */
+const Transform = ({
+  element: e,
+  onChange,
+}: {
+  element: DesignElement;
+  onChange: (change: Partial<DesignElement>) => void;
+}) => {
+  const [W, H] = e.layout === "portrait" ? [720, 1280] : [1280, 720];
+  const round = (v: number) => Math.round(v * 10) / 10;
+  const cx = e.x + e.w / 2;
+  const cy = e.y + e.h / 2;
+  const line = e.kind === "line";
+  const scale = Math.max(e.w / W, line ? 0 : e.h / H) * 100;
+  /** `k` times as big about its middle, which can move to (x, y). */
+  const sized = (k: number, x = cx, y = cy, turn = e.rotation) => {
+    const w = Math.max(1, e.w * k);
+    const h = line ? e.h : Math.max(1, e.h * k);
+    onChange({
+      w,
+      h,
+      x: x - w / 2,
+      y: y - h / 2,
+      rotation: turn,
+      ...(e.kind === "text" ? { size: (e.size ?? 48) * k } : {}),
+    });
+  };
+  // The space it takes when turned, so aligning puts its corners on the edge.
+  const a = (e.rotation * Math.PI) / 180;
+  const bw = Math.abs(e.w * Math.cos(a)) + Math.abs(e.h * Math.sin(a));
+  const bh = Math.abs(e.w * Math.sin(a)) + Math.abs(e.h * Math.cos(a));
+  return (
+    <Group title="Transform">
+      <Slider
+        id="el-scale"
+        label="Scale"
+        min={1}
+        max={400}
+        value={Math.min(400, Math.max(1, scale))}
+        text={`${Math.round(scale)}%`}
+        onChange={(v) => sized(v / scale)}
+      />
+      <div className="pair">
+        <NumberField
+          id="el-x"
+          label="Position X, from the middle"
+          icon="X"
+          unit="px"
+          value={round(cx - W / 2)}
+          onChange={(v) => onChange({ x: W / 2 + v - e.w / 2 })}
+        />
+        <NumberField
+          id="el-y"
+          label="Position Y, from the middle"
+          icon="Y"
+          unit="px"
+          value={round(cy - H / 2)}
+          onChange={(v) => onChange({ y: H / 2 + v - e.h / 2 })}
+        />
+      </div>
+      <Slider
+        id="el-rotate"
+        label="Rotate"
+        min={-180}
+        max={180}
+        value={Math.min(180, Math.max(-180, e.rotation))}
+        text={`${Math.round(e.rotation)}°`}
+        onChange={(rotation) => onChange({ rotation: Math.round(rotation) })}
+      />
+      <div className="alignrow" role="group" aria-label="Align to the video">
+        {ALIGNS.map(([axis, at, label, d]) => (
+          <button
+            key={label}
+            type="button"
+            className="icon"
+            aria-label={label}
+            title={label}
+            onClick={() =>
+              onChange(axis === "x" ? { x: bw / 2 + (W - bw) * at - e.w / 2 } : { y: bh / 2 + (H - bh) * at - e.h / 2 })
+            }
+          >
+            <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+              <path d={d} fill="none" stroke="currentColor" strokeWidth="1.4" />
+            </svg>
+          </button>
+        ))}
+      </div>
+      <div className="el-actions">
+        <button
+          type="button"
+          title="As big as fits inside the video"
+          onClick={() => sized(Math.min(W / e.w, H / e.h), W / 2, H / 2, 0)}
+        >
+          Fit
+        </button>
+        <button
+          type="button"
+          title="Covers the whole video"
+          onClick={() => sized(Math.max(W / e.w, H / e.h), W / 2, H / 2, 0)}
+        >
+          Fill
+        </button>
+        <button
+          type="button"
+          title="Back to the middle"
+          onClick={() => onChange({ x: W / 2 - e.w / 2, y: H / 2 - e.h / 2 })}
+        >
+          Centre
+        </button>
+        <button type="button" title="No turn" onClick={() => onChange({ rotation: 0 })}>
+          Reset turn
+        </button>
+      </div>
+    </Group>
+  );
 };
 
 /** A gradient to start from: the fill colour, clear on the left to full on the right. */
@@ -108,11 +251,27 @@ export const ElementPanel = ({
         </p>
       </div>
 
-      <Group title="Position">
-        <div className="pair">
-          <NumberField id="el-x" label="X" icon="X" unit="px" value={round(e.x)} onChange={(x) => onChange({ x })} />
-          <NumberField id="el-y" label="Y" icon="Y" unit="px" value={round(e.y)} onChange={(y) => onChange({ y })} />
-        </div>
+      <Transform element={e} onChange={onChange} />
+
+      <Group title="Blend">
+        <label className="field" htmlFor="el-blend">
+          <span>Mode</span>
+          <select
+            id="el-blend"
+            value={e.blend ?? ""}
+            onChange={(event) => onChange({ blend: (event.target.value || undefined) as BlendMode | undefined })}
+          >
+            {BLENDS.map(([value, text]) => (
+              <option key={text} value={value}>
+                {text}
+              </option>
+            ))}
+          </select>
+        </label>
+        <Slider id="el-opacity" label="Opacity" value={e.opacity} onChange={(opacity) => onChange({ opacity })} />
+      </Group>
+
+      <Group title="Size and shape">
         {e.kind !== "text" && (
           <div className="pair">
             <NumberField
@@ -137,32 +296,17 @@ export const ElementPanel = ({
             )}
           </div>
         )}
-        <div className="pair">
+        {(e.kind === "rect" || e.kind === "image") && (
           <NumberField
-            id="el-rotation"
-            label="Rotation"
-            icon="↻"
-            unit="°"
-            min={-360}
-            max={360}
-            value={round(e.rotation)}
-            onChange={(rotation) => onChange({ rotation })}
+            id="el-radius"
+            label="Corner radius"
+            icon="◜"
+            unit="px"
+            min={0}
+            value={e.radius}
+            onChange={(radius) => onChange({ radius: Math.max(0, radius) })}
           />
-          {(e.kind === "rect" || e.kind === "image") && (
-            <NumberField
-              id="el-radius"
-              label="Corner radius"
-              icon="◜"
-              unit="px"
-              min={0}
-              value={e.radius}
-              onChange={(radius) => onChange({ radius: Math.max(0, radius) })}
-            />
-          )}
-        </div>
-      </Group>
-
-      <Group title="Appearance">
+        )}
         <label className="bp-toggle" title="Over the background, under the template's words and song list">
           <span>Behind the words</span>
           <input
@@ -172,16 +316,6 @@ export const ElementPanel = ({
             onChange={(event) => onChange({ behind: event.target.checked || undefined })}
           />
         </label>
-        <NumberField
-          id="el-opacity"
-          label="Opacity"
-          icon="◐"
-          unit="%"
-          min={0}
-          max={100}
-          value={Math.round(e.opacity * 100)}
-          onChange={(v) => onChange({ opacity: Math.min(1, Math.max(0, v / 100)) })}
-        />
       </Group>
 
       {e.kind === "text" && (

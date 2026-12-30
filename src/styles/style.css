@@ -3074,8 +3074,36 @@ body.resizing-rows * {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  scrollbar-width: thin;
-  scrollbar-color: #5a5a5a transparent;
+}
+/* Wide scrollbars that are easy to grab. Chrome ignores these parts when scrollbar-width or
+   scrollbar-color is set, so those are only for browsers without them. */
+:is(.tl-view, .fontmenu)::-webkit-scrollbar {
+  width: 18px;
+  height: 18px;
+}
+:is(.tl-view, .fontmenu)::-webkit-scrollbar-track,
+:is(.tl-view, .fontmenu)::-webkit-scrollbar-corner {
+  background: #262626;
+}
+:is(.tl-view, .fontmenu)::-webkit-scrollbar-thumb {
+  min-width: 48px;
+  min-height: 48px;
+  border: 3px solid #262626;
+  border-radius: 9px;
+  background: #7a7a7a;
+}
+:is(.tl-view, .fontmenu)::-webkit-scrollbar-thumb:hover {
+  background: #9a9a9a;
+}
+:is(.tl-view, .fontmenu)::-webkit-scrollbar-thumb:active {
+  background: var(--light);
+}
+@supports not selector(::-webkit-scrollbar) {
+  .tl-view,
+  .fontmenu {
+    scrollbar-width: auto;
+    scrollbar-color: #7a7a7a #262626;
+  }
 }
 .tl:has(.tl-seek:focus-visible) .tl-view {
   outline: 2px solid var(--light);
@@ -3117,6 +3145,10 @@ body.resizing-rows * {
 }
 .tl-ruler .tl-label {
   z-index: 6;
+}
+/* The last time on the ruler must not make the timeline wider than it is. */
+.tl-ruler .tl-lane {
+  overflow: clip;
 }
 .tl-name {
   flex: 1;
@@ -5472,4 +5504,387 @@ dialog.uploaddialog {
 .beat {
   display: grid;
   gap: 12px;
+}
+
+/* Player: ratio, play and full screen over the preview */
+.playerbar {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.playerbar select,
+.playerbar button {
+  min-height: 0;
+  height: 22px;
+  width: auto;
+  padding: 0 8px;
+  font-size: 11px;
+}
+.screen:fullscreen {
+  background: #000;
+  padding: 16px;
+}
+
+/* Home: every template as a project */
+.home {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  overflow: auto;
+  background: var(--canvas);
+}
+.homebar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 20px;
+  background: var(--raised);
+  border-bottom: 1px solid var(--line);
+}
+.homebar h1 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 13px;
+}
+.homebody {
+  max-width: 1400px;
+  margin: 0 auto;
+  padding: 20px;
+}
+.home .create {
+  width: 100%;
+  height: 110px;
+  border-radius: 12px;
+  background: linear-gradient(110deg, #0d99ff, #12b5d8);
+  color: #fff;
+  font-size: 16px;
+  font-weight: 700;
+}
+.home .create span {
+  font-size: 22px;
+  margin-right: 8px;
+}
+.homehead {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin: 24px 0 12px;
+}
+.homehead h2 {
+  margin: 0;
+  font-size: 15px;
+}
+.homehead input {
+  width: 220px;
+}
+.projects {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: 18px 14px;
+}
+.projects li {
+  position: relative;
+  display: grid;
+  gap: 4px;
+  align-content: start;
+}
+.project {
+  width: 100%;
+  height: auto;
+  padding: 0;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #000;
+}
+.project .frame {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 16 / 9;
+}
+.project canvas {
+  max-width: 100%;
+  max-height: 100%;
+}
+.project .frame canvas {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.project[aria-current] {
+  outline: 2px solid var(--light);
+}
+.projects .more {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  background: #000a;
+}
+.projects b {
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.projects small {
+  color: var(--faint);
+}
+
+.contextmenu {
+  position: fixed;
+  z-index: 60;
+  min-width: 180px;
+  padding: 6px;
+  display: grid;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 8px 30px #000a;
+}
+.contextmenu button {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 24px;
+  background: none;
+  text-align: left;
+  font-weight: 600;
+}
+.contextmenu button:hover:not(:disabled),
+.contextmenu button:focus-visible {
+  background: var(--hover);
+}
+.contextmenu button:disabled {
+  opacity: 0.4;
+}
+.contextmenu .apart {
+  border-top: 1px solid var(--line);
+}
+.contextmenu kbd {
+  color: var(--faint);
+  font: inherit;
+  font-size: 11px;
+}
+
+.details div {
+  display: grid;
+  grid-template-columns: 150px 1fr;
+  gap: 12px;
+  padding: 5px 0;
+}
+.details dt {
+  color: var(--faint);
+}
+.details dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.details hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
+/* Cover: design, a moment of the video, or a picture */
+.coverfrom {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+.filmstrip {
+  display: grid;
+  gap: 4px;
+}
+.filmstrip canvas {
+  width: 100%;
+  border-radius: 6px;
+  background: #000;
+}
+.filmstrip input {
+  width: 100%;
+}
+.localpick {
+  display: grid;
+  place-items: center;
+  min-height: 48px;
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+  cursor: pointer;
+}
+.localpick input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+}
+.localpick:focus-within {
+  outline: 2px solid var(--light);
+}
+
+/* Export window */
+.exportpreview .frame {
+  position: relative;
+}
+.editcover {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  min-height: 0;
+  height: 26px;
+  background: #000b;
+  font-size: 12px;
+}
+.excheck {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.excheck input {
+  width: auto;
+}
+.excheck small {
+  color: var(--faint);
+}
+.exhead {
+  border-top: 1px solid var(--line);
+  padding-top: 10px;
+}
+.exfolder {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+}
+.exfolder button:first-child {
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.exportform {
+  max-height: 60dvh;
+  overflow: auto;
+}
+
+/* Transform: the align buttons */
+.alignrow {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 2px;
+}
+.alignrow button {
+  display: grid;
+  place-items: center;
+}
+
+/* Long words get the room they need; the Undo message stays over the home screen. */
+.exseg[aria-label="Bit rate"] {
+  grid-template-columns: repeat(4, auto);
+  grid-auto-flow: row;
+}
+.exseg[aria-label="Bit rate"] button {
+  flex: 1 1 auto;
+  padding: 0 6px;
+  font-size: 11px;
+}
+.notice {
+  z-index: 50;
+}
+
+/* YouTube tags, after an export */
+.yttags textarea {
+  width: 100%;
+  height: auto;
+  padding: 8px 12px;
+  resize: vertical;
+  line-height: 1.5;
+}
+.yttags p {
+  margin: 4px 0 10px;
+}
+.yttagsrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+/* The list of fonts under a font box */
+.fontrow .caret {
+  flex: none;
+  width: 10px;
+  margin-right: 4px;
+  fill: none;
+  stroke: var(--quiet);
+  stroke-width: 1.5;
+}
+.fontmenu {
+  position: fixed;
+  z-index: 60;
+  margin: 0;
+  padding: 6px;
+  overflow-y: auto;
+  list-style: none;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 8px 30px #000a;
+  font-size: 13px;
+}
+.fontmenu li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  height: 34px;
+  padding: 0 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  /* Hundreds of fonts: only the rows in view load theirs. */
+  content-visibility: auto;
+  contain-intrinsic-height: 34px;
+}
+.fontmenu li span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fontmenu li i {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  font-size: 15px;
+  font-style: normal;
+  white-space: nowrap;
+  color: var(--quiet);
+}
+.fontmenu li:hover,
+.fontmenu li.active {
+  background: var(--hover);
+}
+.fontmenu li.on span {
+  color: var(--light);
+  font-weight: 700;
+}
+.fontmenu li.none {
+  height: auto;
+  padding: 8px;
+  color: var(--faint);
+  cursor: default;
+  background: none;
+}
+.fontmenu li.more {
+  position: sticky;
+  bottom: -6px;
+  height: 40px;
+  margin: 0 -6px -6px;
+  padding: 0 14px;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  white-space: nowrap;
+  background: var(--raised);
+  color: var(--light);
+  font-weight: 600;
 }

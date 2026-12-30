@@ -86,7 +86,7 @@ export type Look = {
   /** Glass List: colours (#rrggbb) and opacities (0–1) of the glass panel, the song cards and the song playing's card. */
   glassColors?: GlassColors;
   /** Glass List: a gradient in place of the solid colour of the panel, the cards or the playing card. */
-  glassGradients?: Partial<Record<"panel" | "card" | "playing" | "progress" | "bars", Gradient>>;
+  glassGradients?: Partial<Record<"panel" | "edge" | "card" | "playing" | "progress" | "bars", Gradient>>;
   /** Play Card 16:9: each layer's clip on the timeline; a layer without one is there all along. */
   timeline?: Partial<Record<TrackLayer, LayerClip>>;
   /** Rectangles, text, pictures and other shapes you put on the video yourself, back to front. */
@@ -179,6 +179,11 @@ export type ProgressStyle = "none" | "line" | "fill" | "soft" | "glow";
 export type GlassColors = {
   panel?: string;
   panelOpacity?: number;
+  /** The glass panel's stroke, inside its edge: light from two corners that fades out. */
+  edge?: string;
+  edgeOpacity?: number;
+  /** How thick the stroke is, in the 1280 × 720 design's pixels. */
+  edgeWidth?: number;
   card?: string;
   cardOpacity?: number;
   playing?: string;
@@ -261,6 +266,8 @@ export type AutoLayout = {
 };
 /** Something you draw on the video yourself, with the toolbar over the preview. */
 export type ElementKind = "rect" | "ellipse" | "line" | "polygon" | "star" | "text" | "image";
+export type BlendMode =
+  "lighten" | "screen" | "darken" | "overlay" | "hard-light" | "soft-light" | "color-burn" | "color-dodge" | "multiply";
 export type DesignElement = {
   id: string;
   kind: ElementKind;
@@ -283,6 +290,8 @@ export type DesignElement = {
   /** Corner radius of a rectangle or picture. */
   radius: number;
   opacity: number;
+  /** How it mixes with what is under it, as a video editor's blend mode. Without it: over it. */
+  blend?: BlendMode;
   hidden?: boolean;
   /** Locked, as in a design tool: it cannot be picked, moved or resized in the preview. */
   locked?: boolean;

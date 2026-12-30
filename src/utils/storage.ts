@@ -8,6 +8,7 @@ import type { Settings, Song } from "../types";
 const SETTINGS = "playlist-video-settings";
 const TEMPLATES = "playlist-video-templates";
 const SHORT = "playlist-video-short";
+const OWN_TAGS = "playlist-video-own-tags";
 const THUMBNAIL = "playlist-video-thumbnail";
 
 const read = <T>(key: string): T | null => {
@@ -58,13 +59,31 @@ export const saveSettings = (settings: Settings) => write(SETTINGS, settings);
 export const loadTemplates = () => read<Template[]>(TEMPLATES) ?? [];
 export const saveTemplates = (templates: Template[]) => write(TEMPLATES, templates);
 
+/** Tags put on every video, as typed. */
+export const loadOwnTags = () => read<string>(OWN_TAGS) ?? "";
+export const saveOwnTags = (tags: string) => write(OWN_TAGS, tags);
+
 export const loadShort = (): Short => ({ ...SHORT_DEFAULTS, ...read<Short>(SHORT) });
 export const saveShort = (short: Short) => write(SHORT, short);
-export const loadThumb = (): Thumb => {
-  const saved = read<Thumb>(THUMBNAIL);
-  return { exports: saved?.exports, video: saved?.video };
+/**
+ * Each template has its own cover, under its key. The files a cover is saved as are the same for all
+ * of them. They are in the record of earlier versions, which had one cover for every template; that
+ * cover is still there too, to be taken into a template on request.
+ */
+const thumbKey = (slot: string) => `${THUMBNAIL}:${slot}`;
+export const loadThumb = (slot: string): Thumb => {
+  const saved = read<Thumb>(thumbKey(slot));
+  return { cover: saved?.cover, video: saved?.video, exports: read<Thumb>(THUMBNAIL)?.exports };
 };
-export const saveThumb = (thumb: Thumb) => write(THUMBNAIL, thumb);
+export const saveThumb = (slot: string, { cover, video, exports }: Thumb) => {
+  write(thumbKey(slot), { cover, video });
+  write(THUMBNAIL, { ...read<Thumb>(THUMBNAIL), exports });
+};
+/** The one cover earlier versions had for every template, if it was changed. */
+export const loadOldThumb = (): Thumb | null => {
+  const old = read<Thumb>(THUMBNAIL);
+  return old && (old.cover || Object.keys(old.video ?? {}).length) ? { cover: old.cover, video: old.video } : null;
+};
 
 let database: Promise<IDBDatabase> | undefined;
 const open = () =>
@@ -111,11 +130,13 @@ const sharedFile = (source: string) => {
 };
 export const savePhoto = (blob: Blob) => run("readwrite", (s) => s.put(blob, "photo"));
 export const loadPhoto = () => run<Blob | undefined>("readonly", (s) => s.get("photo"));
-/** The photo and the background of the thumbnail maker; null takes the picture away. */
+/** The cover's photo, its background and its whole picture: one of each for a template, "thumb-photo:<key>". */
+const THUMB_PICTURES = ["thumb-photo", "thumb-back", "thumb-local"] as const;
+type ThumbPicture = (typeof THUMB_PICTURES)[number];
 /** "photo:<design>" is the own photo of one template design. */
 type PictureKey =
-  | "thumb-photo"
-  | "thumb-back"
+  | ThumbPicture
+  | `${ThumbPicture}:${string}`
   | "band-photo"
   | `photo:${string}`
   /** The whole photo that a cut-out figure was made from. */
@@ -129,6 +150,23 @@ export const savePicture = async (key: PictureKey, blob: Blob | null) => {
   else await run("readwrite", (s) => s.delete(key));
 };
 export const loadPicture = (key: PictureKey) => run<Blob | undefined>("readonly", (s) => s.get(key));
+/** Gives a template's cover to another one; without `from`, the pictures of the one cover of earlier versions. */
+export const copyThumb = async (from: string | null, to: string) => {
+  if (from) {
+    const { cover, video } = loadThumb(from);
+    write(thumbKey(to), { cover, video });
+  }
+  for (const key of THUMB_PICTURES) {
+    const blob = await loadPicture(from ? `${key}:${from}` : key);
+    if (blob) await savePicture(`${key}:${to}`, blob);
+  }
+};
+/** The folder exports are saved in, when the browser can remember one. */
+export const saveFolder = async (folder: FileSystemDirectoryHandle | null) => {
+  if (folder) await run("readwrite", (s) => s.put(folder, "export-folder"));
+  else await run("readwrite", (s) => s.delete("export-folder"));
+};
+export const loadFolder = () => run<FileSystemDirectoryHandle | undefined>("readonly", (s) => s.get("export-folder"));
 /** Each template design has its own song list, in its own order. */
 type Order = { id: string; title: string }[];
 const orderKey = (design: string) => `order:${design}`;
@@ -166,9 +204,17 @@ export const loadSongs = async (design: string): Promise<Song[] | null> => {
 };
 /** Forgets the song list and pictures of duplicated templates that were deleted. */
 export const pruneCopies = async (keep: string[]) => {
+  try {
+    for (const key of Object.keys(localStorage)) {
+      const slot = key.startsWith(thumbKey("copy-")) ? key.slice(thumbKey("").length) : "";
+      if (slot && !keep.includes(slot)) localStorage.removeItem(key);
+    }
+  } catch {
+    // Private browsing: nothing was remembered.
+  }
   const keys = ((await run<IDBValidKey[]>("readonly", (s) => s.getAllKeys())) ?? []).map(String);
   for (const key of keys) {
-    const m = /^(?:order|photo|back|panel):(copy-[\w-]+)$/.exec(key);
+    const m = /^(?:order|photo|whole|back|panel|thumb-photo|thumb-back|thumb-local):(copy-[\w-]+)$/.exec(key);
     if (m && !keep.includes(m[1])) await run("readwrite", (s) => s.delete(key));
   }
 };

@@ -55,7 +55,18 @@ export const exportScale = (scale: string, w: number, h: number) => {
   return n;
 };
 
+/**
+ * What the cover is made of: the video's design with every layer in place, one moment of the video
+ * as it plays, or a picture from this computer.
+ */
+export type CoverSource = {
+  from: "design" | "video" | "local";
+  /** "video": the moment, 0–1 along the video. */
+  at?: number;
+};
+
 export type Thumb = {
+  cover?: CoverSource;
   /** The files Save thumbnail makes; one 1x JPG when not set. */
   exports?: ThumbExport[];
   /** Its own words, colour, pictures and text layers. */

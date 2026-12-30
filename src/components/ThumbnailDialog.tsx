@@ -2,9 +2,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Options } from "./controls";
 import { openPhoto } from "../utils/photo";
 import { Renderer, type Scene, sizeOf, totalFrames } from "../video/renderer";
+import { THUMB_LIMIT, type TextBox, drawCover, loadCoverPictures } from "../video/cover";
 import { FPS, clock } from "../video/audio";
+import { keyOf } from "../video/themes";
 import * as storage from "../utils/storage";
-import { family, fullTitle } from "../utils/draw";
+import { fullTitle } from "../utils/draw";
 import { ThumbVideoPanel } from "./ThumbVideoPanel";
 import {
   TALL,
@@ -14,7 +16,7 @@ import {
   type Thumb,
   type ThumbExport,
   exportScale,
-  type ThumbText,
+  type CoverSource,
   type ThumbVideo,
 } from "../video/thumbnail";
 
@@ -24,61 +26,28 @@ type Props = {
   onClose: () => void;
 };
 
-const DEFAULT_EXPORTS: ThumbExport[] = [{ scale: "1x", format: "jpg", suffix: "" }];
+// 3x is 3840 × 2160, the size YouTube recommends.
+const DEFAULT_EXPORTS: ThumbExport[] = [{ scale: "3x", format: "jpg", suffix: "" }];
+const FRAMES = 10;
 const MIME: Record<ThumbExport["format"], string> = { jpg: "image/jpeg", png: "image/png", webp: "image/webp" };
-type Box = { id: string; x: number; y: number; w: number; h: number; rotate: number };
-/** Draws your own lines of text on the picture; returns where each one is, in canvas pixels. */
-const drawTexts = (canvas: HTMLCanvasElement, texts: ThumbText[], font: string): Box[] => {
-  const ctx = canvas.getContext("2d")!;
-  const k = canvas.width / 1280;
-  return texts.map((t) => {
-    const size = t.size * k;
-    const lines = t.text.split("\n");
-    const lineH = size * 1.2;
-    ctx.save();
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.translate(t.x * canvas.width, t.y * canvas.height);
-    ctx.rotate((t.rotate * Math.PI) / 180);
-    ctx.font = `${t.bold ? 800 : 500} ${size}px ${font}`;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.lineJoin = "round";
-    const w = Math.max(...lines.map((line) => ctx.measureText(line).width), size * 0.5);
-    const h = lineH * lines.length;
-    lines.forEach((line, i) => {
-      const y = (i - (lines.length - 1) / 2) * lineH;
-      if (t.shadow) {
-        ctx.shadowColor = "rgba(0,0,0,0.55)";
-        ctx.shadowBlur = size * 0.18;
-        ctx.shadowOffsetY = size * 0.05;
-      }
-      if (t.stroke > 0) {
-        ctx.strokeStyle = t.strokeColour;
-        ctx.lineWidth = t.stroke * 2 * k;
-        ctx.strokeText(line, 0, y);
-        ctx.shadowColor = "transparent";
-      }
-      ctx.fillStyle = t.colour;
-      ctx.fillText(line, 0, y);
-      ctx.shadowColor = "transparent";
-    });
-    ctx.restore();
-    const pad = t.stroke * k + size * 0.08;
-    return { id: t.id, x: t.x * canvas.width, y: t.y * canvas.height, w: w + pad * 2, h: h + pad, rotate: t.rotate };
-  });
-};
-
 export const ThumbnailDialog = ({ video, onClose }: Props) => {
   const dialog = useRef<HTMLDialogElement>(null);
+  /** The template the cover belongs to. */
+  const slot = keyOf(video.settings.look);
   const picture = useRef<HTMLCanvasElement>(null);
   const tiny = useRef<HTMLCanvasElement>(null);
   const [tall, setTall] = useState(video.settings.layout === "portrait");
-  const [thumb, setThumb] = useState<Thumb>(storage.loadThumb);
+  const [thumb, setThumb] = useState<Thumb>(() => storage.loadThumb(slot));
+  // Earlier versions had one cover for every template: it can be taken into this one while it has none.
+  const [old] = useState(storage.loadOldThumb);
+  const plain = !thumb.cover && !Object.keys(thumb.video ?? {}).length;
   const [own, setOwn] = useState<ImageBitmap | null>(null);
   const [problem, setProblem] = useState("");
   const [back, setBack] = useState<ImageBitmap | null>(null);
+  const [local, setLocal] = useState<ImageBitmap | null>(null);
+  const strip = useRef<HTMLCanvasElement>(null);
   const [selText, setSelText] = useState<string | null>(null);
-  const [boxes, setBoxes] = useState<Box[]>([]);
+  const [boxes, setBoxes] = useState<TextBox[]>([]);
   const textDrag = useRef<{ id: string; dx: number; dy: number } | null>(null);
   const change = (part: Partial<Thumb>) => setThumb((t) => ({ ...t, ...part }));
   const tv: ThumbVideo = thumb.video ?? {};
@@ -93,85 +62,82 @@ export const ThumbnailDialog = ({ video, onClose }: Props) => {
     dialog.current?.showModal();
     let live = true;
     void (async () => {
-      const saved = await Promise.all([storage.loadPicture("thumb-photo"), storage.loadPicture("thumb-back")]);
-      const [a, b] = await Promise.all(saved.map((blob) => (blob ? openPhoto(blob).catch(() => null) : null)));
+      const { own: a, back: b, local: c } = await loadCoverPictures(slot);
       if (!live) return;
       // A picture chosen while the saved ones were loading stays.
       if (a) setOwn((now) => now ?? a);
       if (b) setBack((now) => now ?? b);
+      if (c) setLocal((now) => now ?? c);
     })();
     return () => {
       live = false;
     };
   }, []);
 
-  // The design of the video itself, every song in its list and none playing, with every layer in
-  // place (the timeline's comings and goings left out). It opens in the video's shape.
-  const ownPhoto = tv.ownPhoto && own;
-  const ownBack = tv.ownBack && back;
-  const still = useMemo<Scene>(() => {
-    const look = video.settings.look;
-    return {
-      ...video,
-      still: true,
-      // The thumbnail's own photo and background, in place of the video's and its songs'.
-      photo: ownPhoto || video.photo,
-      photos: ownPhoto ? {} : video.photos,
-      backdrop: ownBack || video.backdrop,
-      backdrops: ownBack ? {} : video.backdrops,
-      settings: {
-        ...video.settings,
-        layout: tall ? "portrait" : "landscape",
-        words: {
-          ...video.settings.words,
-          title: tv.title ?? fullTitle(video.settings.words),
-          subtitle: tv.subtitle ?? video.settings.words.subtitle,
-        },
-        look: {
-          ...look,
-          timeline: undefined,
-          theme: tv.theme ?? look.theme,
-          hidden: tv.hideList ? [...(look.hidden ?? []), "list"] : look.hidden,
-        },
-      },
-    };
-  }, [video, tall, ownPhoto, ownBack, tv.title, tv.subtitle, tv.theme, tv.hideList]);
-  const font = family(video.settings.look.khmerFont);
+  const cover: CoverSource = thumb.cover ?? { from: "design" };
+  const setCover = (part: Partial<CoverSource>) => change({ cover: { ...cover, ...part } });
+  const pictures = useMemo(() => ({ own, back, local }), [own, back, local]);
   const length = clock(totalFrames(video.songs) / FPS);
   useEffect(() => {
-    storage.saveThumb(thumb);
-  }, [thumb]);
+    storage.saveThumb(slot, thumb);
+  }, [slot, thumb]);
   useEffect(() => {
     if (!picture.current || !tiny.current) return;
-    // Partway into the first song, so the music spectrum has a shape.
-    const first = still.songs[0];
-    const renderer = new Renderer(picture.current, (tall ? TALL.w : THUMB.w) / sizeOf(still.settings).w);
-    renderer.draw(still, first ? Math.floor(first.frames * 0.4) : 0);
-    setBoxes(drawTexts(picture.current, tv.texts ?? [], font));
+    setBoxes(drawCover(picture.current, video, thumb, pictures, tall));
     const ctx = tiny.current.getContext("2d")!;
     ctx.imageSmoothingQuality = "high";
     const { width, height } = tiny.current;
     ctx.clearRect(0, 0, width, height);
     if (tall) ctx.drawImage(picture.current, 0, TALL_GRID.y, TALL.w, TALL_GRID.h, 0, 0, width, height);
     else ctx.drawImage(picture.current, 0, 0, width, height);
-  }, [tall, still, tv.texts, font]);
+  }, [tall, video, thumb, pictures]);
+  // The moments of the video to pick from, side by side.
+  useEffect(() => {
+    const out = strip.current;
+    const total = totalFrames(video.songs);
+    if (!out || !total || cover.from !== "video") return;
+    const small = document.createElement("canvas");
+    const scene: Scene = { ...video, settings: { ...video.settings, layout: tall ? "portrait" : "landscape" } };
+    const renderer = new Renderer(small, 160 / sizeOf(scene.settings).w);
+    const ctx = out.getContext("2d")!;
+    const w = out.width / FRAMES;
+    for (let i = 0; i < FRAMES; i++) {
+      renderer.draw(scene, Math.floor(((i + 0.5) / FRAMES) * total));
+      // The middle of the picture, cut to the width of its place in the strip.
+      const cut = Math.min(small.width, (small.height * w) / out.height);
+      ctx.drawImage(small, (small.width - cut) / 2, 0, cut, small.height, i * w, 0, w, out.height);
+    }
+  }, [video, tall, cover.from]);
 
-  const choose = async (file: File | undefined, kind: "thumb-photo" | "thumb-back") => {
+  const choose = async (file: File | undefined, kind: "thumb-photo" | "thumb-back" | "thumb-local") => {
     if (!file) return;
     try {
       const bitmap = await openPhoto(file);
       if (kind === "thumb-photo") {
         setOwn(bitmap);
         changeTv({ ownPhoto: true });
-      } else {
+      } else if (kind === "thumb-back") {
         setBack(bitmap);
         changeTv({ ownBack: true });
+      } else {
+        setLocal(bitmap);
+        setCover({ from: "local" });
       }
       setProblem("");
-      void storage.savePicture(kind, file);
+      void storage.savePicture(`${kind}:${slot}`, file);
     } catch {
       setProblem(`Could not read ${file.name}`);
     }
+  };
+
+  const takeOld = async () => {
+    if (!old) return;
+    await storage.copyThumb(null, slot);
+    const { own: a, back: b, local: c } = await loadCoverPictures(slot);
+    setOwn(a ?? null);
+    setBack(b ?? null);
+    setLocal(c ?? null);
+    change(old);
   };
 
   // Export, as in a design tool: each row is one file, with its size, format and name ending.
@@ -186,16 +152,12 @@ export const ThumbnailDialog = ({ video, onClose }: Props) => {
   /** The picture drawn again at the size of an export, so a bigger file is sharp, not stretched. */
   const drawAt = (k: number) => {
     const out = document.createElement("canvas");
-    out.width = Math.round(base.w * k);
-    out.height = Math.round(base.h * k);
-    const first = still.songs[0];
-    new Renderer(out, out.width / sizeOf(still.settings).w).draw(still, first ? Math.floor(first.frames * 0.4) : 0);
-    drawTexts(out, tv.texts ?? [], font);
+    drawCover(out, video, thumb, pictures, tall, k);
     return out;
   };
   const save = async () => {
     const name =
-      (tv.title ?? fullTitle(video.settings.words))
+      (tv.title ?? fullTitle(video.settings.words, video.settings.look.design))
         .replace(/\s+/g, " ")
         .replace(/[^\p{L}\p{M}\p{N} _-]/gu, "")
         .trim() || "thumbnail";
@@ -223,8 +185,8 @@ export const ThumbnailDialog = ({ video, onClose }: Props) => {
       done.push(
         `${file} (${blob.size < 1e6 ? `${Math.round(blob.size / 1024)} KB` : `${(blob.size / 1048576).toFixed(1)} MB`})`,
       );
-      if (!tall && blob.size > 2 * 1048576)
-        setProblem(`${file} is over 2 MB, the most YouTube takes. Use JPG or a smaller size.`);
+      if (!tall && blob.size > THUMB_LIMIT)
+        setProblem(`${file} is over 50 MB, the most YouTube takes. Use JPG or a smaller size.`);
     }
     setSaved(done.length ? `Saved ${done.join(", ")}` : "");
   };
@@ -244,7 +206,7 @@ export const ThumbnailDialog = ({ video, onClose }: Props) => {
         event.stopPropagation();
         void choose(
           [...event.dataTransfer.files].find((file) => file.type.startsWith("image/")),
-          "thumb-photo",
+          cover.from === "local" ? "thumb-local" : "thumb-photo",
         );
       }}
     >
@@ -329,6 +291,62 @@ export const ThumbnailDialog = ({ video, onClose }: Props) => {
                 : "This is how small it looks on YouTube. The time is added by YouTube and is not in the saved picture."}
             </p>
           </div>
+          <div className="coverfrom">
+            <div className="exseg" role="radiogroup" aria-label="Cover picture">
+              {(
+                [
+                  ["design", "Design"],
+                  ["video", "Select from video"],
+                  ["local", "Local"],
+                ] as const
+              ).map(([value, text]) => (
+                <button
+                  key={value}
+                  type="button"
+                  role="radio"
+                  aria-checked={cover.from === value}
+                  onClick={() => setCover({ from: value })}
+                >
+                  {text}
+                </button>
+              ))}
+            </div>
+            {cover.from === "video" && (
+              <div className="filmstrip">
+                <canvas ref={strip} width={900} height={64} aria-hidden="true" />
+                <input
+                  type="range"
+                  aria-label="Moment of the video"
+                  min={0}
+                  max={0.999}
+                  step={0.001}
+                  value={cover.at ?? 0}
+                  onChange={(event) => setCover({ at: Number(event.target.value) })}
+                />
+                <small>
+                  {clock(((cover.at ?? 0) * totalFrames(video.songs)) / FPS)} of {length}
+                </small>
+              </div>
+            )}
+            {cover.from === "local" && (
+              <label className="localpick">
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={(event) => {
+                    void choose(event.target.files?.[0], "thumb-local");
+                    event.target.value = "";
+                  }}
+                />
+                {local ? "Choose another picture" : "Choose a picture from this computer"}
+              </label>
+            )}
+            {cover.from !== "design" && (
+              <p className="hint small">
+                Words, colour and pictures on the right are for Design; text layers work on all.
+              </p>
+            )}
+          </div>
           {problem && (
             <p className="problem" role="alert">
               {problem}
@@ -347,10 +365,20 @@ export const ThumbnailDialog = ({ video, onClose }: Props) => {
             ]}
             onChange={(shape) => setTall(shape === "tall")}
           />
+          {old && plain && (
+            <button
+              type="button"
+              className="link"
+              title="Each template has its own cover now. This brings the words, pictures and text layers of the cover you made before."
+              onClick={() => void takeOld()}
+            >
+              Use the cover you made before
+            </button>
+          )}
           <ThumbVideoPanel
             tv={tv}
             design={video.settings.look.design}
-            videoTitle={fullTitle(video.settings.words)}
+            videoTitle={fullTitle(video.settings.words, video.settings.look.design)}
             videoSubtitle={video.settings.words.subtitle}
             own={own}
             back={back}
@@ -399,7 +427,7 @@ export const ThumbnailDialog = ({ video, onClose }: Props) => {
                     >
                       {EXPORT_SCALES.map((sc) => (
                         <option key={sc} value={sc}>
-                          {sc}
+                          {!tall && sc === "3x" ? "3x · 4K" : sc}
                         </option>
                       ))}
                     </select>
@@ -437,7 +465,7 @@ export const ThumbnailDialog = ({ video, onClose }: Props) => {
               <p className="hint small">
                 {tall
                   ? "TikTok shows covers at 1080 × 1920: 1x is that size."
-                  : "YouTube asks for 1280 × 720 (1x), JPG or PNG, under 2 MB. Bigger sizes are drawn sharp, not stretched."}
+                  : "YouTube recommends 3840 × 2160 (3x), JPG or PNG, under 50 MB. Every size is drawn sharp, not stretched."}
               </p>
             </div>
           </details>

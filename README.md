@@ -27,17 +27,22 @@ allow video export on secure sites. On Vercel or Netlify the build command is
 
 ## What it does
 
-- YouTube 16:9 and TikTok 9:16, 1080p or 720p, 24 fps
+- Opens on a home screen with every template as a project: create, search, and right-click
+  to open, upload songs, rename, duplicate or delete
+- YouTube 16:9 and TikTok 9:16; export from 480p to 4K, 24–60 fps, H.264, HEVC, VP9 or AV1,
+  as MP4, MOV or WebM, with the sound also as M4A or WAV, into a folder you choose
 - Song titles and order come from file names such as `01 - បងក្រ.mp3`, and can be edited
 - Five templates, plus "Save template" for your own styles
 - Cover flow and STHEA AI Song have a background that moves and lights up with the music
 - Shorts for TikTok: one part of one song, under 2 minutes. The first song is used
   unless another is chosen in the Short tab
-- Thumbnail maker: three series styles, your photo and logo. YouTube 1280 × 720, or
-  TikTok 1080 × 1920
+- Cover (thumbnail) maker: the design, a moment of the video or a picture from your computer,
+  with your own text; JPG, PNG or WebP at 0.5x to 4x (3x is 3840 × 2160 for YouTube)
+- Layers you add have Transform (scale, position, rotate, align) and blend modes
+- Full screen preview and a Details window
 - Glass, solid or no list background; bars, wave or dots; any colour; two Khmer fonts
 - A 12-second test clip before a long export
-- YouTube chapters to copy after a full export
+- YouTube chapters to copy after a full export, and tags within YouTube's 500 characters
 - Songs, photo and settings are remembered in the same browser
 
 Export needs a recent browser; Chrome or Edge on a computer is the best choice.
