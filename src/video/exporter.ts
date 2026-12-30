@@ -45,6 +45,8 @@ type Span = {
   /** Writes straight to disk when the browser allows it; otherwise the file is kept in memory. */
   file?: FileSystemFileHandle;
   signal: AbortSignal;
+  /** True while the page is used for something else: it then gets a turn after every frame, not every second. */
+  sharing?: () => boolean;
   onProgress: (done: number, total: number) => void;
 };
 
@@ -60,6 +62,8 @@ export type ExportOptions = Span & {
   onFinishing?: (part: number) => void;
 };
 
+/** The long side of the picture, always even, as encoders need: 854 at 480p, where 16:9 gives 853⅓. */
+export const longSide = (height: Height) => Math.round((height * 8) / 9) * 2;
 /** More frames a second need more bits for the same picture. */
 export const fpsBits = (fps: number) => (fps > 30 ? 1.5 : fps > 25 ? 1.15 : 1);
 /** The recommended bits per second of an H.264 picture at a size, at 24 fps. */
@@ -195,13 +199,14 @@ export const exportVideo = async ({
   codec = "avc",
   container = "mp4",
   signal,
+  sharing,
   onProgress,
   onFinishing,
 }: ExportOptions) => {
   if (!("VideoEncoder" in window)) {
     throw new Error("This browser cannot make videos. Please use a recent Chrome or Edge on a computer.");
   }
-  const scale = height / 1080;
+  const scale = longSide(height) / 1920;
   const canvas = document.createElement("canvas");
   const { w, h } = sizeOf(scene.settings);
   const size = { width: Math.round(w * scale), height: Math.round(h * scale) };
@@ -286,6 +291,7 @@ export const exportVideo = async ({
         renderer.draw(scene, from + (n * FPS) / fps);
         await video.add(n / fps, 1 / fps);
         count.drawn++;
+        if (sharing?.() && !document.hidden) await nextTurn();
       }
       onProgress(stop - from, last - from);
       if (stop === last) {

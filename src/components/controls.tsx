@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 /** Form controls shared by the editor and the thumbnail maker. */
 
@@ -80,12 +80,43 @@ export const Options = <T extends string>(props: {
 );
 
 /** A titled block of settings that folds away, like the sections of a design tool's side panel. */
-export const Group = ({ title, children }: { title: string; children: React.ReactNode }) => (
-  <details className="group" open>
-    <summary>{title}</summary>
-    <div>{children}</div>
-  </details>
-);
+const FOLDED_GROUPS = "playlist-video-folded-groups";
+const foldedGroups = (): string[] => {
+  try {
+    const saved = JSON.parse(localStorage.getItem(FOLDED_GROUPS) ?? "[]");
+    return Array.isArray(saved) ? saved : [];
+  } catch {
+    return [];
+  }
+};
+
+/** A section that folds. In the settings panel, the ones you folded stay folded the next time. */
+export const Group = ({ title, children }: { title: string; children: React.ReactNode }) => {
+  const box = useRef<HTMLDetailsElement>(null);
+  const remembered = () => Boolean(box.current?.closest("#tab-panel"));
+  useLayoutEffect(() => {
+    if (box.current && remembered()) box.current.open = !foldedGroups().includes(title);
+  }, [title]);
+  return (
+    <details
+      ref={box}
+      className="group"
+      open
+      onToggle={(event) => {
+        if (event.target !== event.currentTarget || !remembered()) return;
+        const rest = foldedGroups().filter((name) => name !== title);
+        try {
+          localStorage.setItem(FOLDED_GROUPS, JSON.stringify(event.currentTarget.open ? rest : [...rest, title]));
+        } catch {
+          // Not remembered in private browsing; still works.
+        }
+      }}
+    >
+      <summary>{title}</summary>
+      <div>{children}</div>
+    </details>
+  );
+};
 
 /** A small number box with its unit, like the size and spacing boxes of a design tool. */
 export const NumberField = (props: {

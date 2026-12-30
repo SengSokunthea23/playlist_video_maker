@@ -249,9 +249,10 @@ export const cardMove = (hit: Hit | null, jump: number, bounce: number) => {
 };
 
 /** The background as printed dots in one colour. Kept while the background stays the same. */
-let cachedDots: { back: HTMLCanvasElement; image: HTMLCanvasElement } | null = null;
+const cachedDots = new WeakMap<HTMLCanvasElement, HTMLCanvasElement>();
 const dotsOf = (back: HTMLCanvasElement, W: number, H: number, colour: string) => {
-  if (cachedDots?.back === back) return cachedDots.image;
+  const kept = cachedDots.get(back);
+  if (kept) return kept;
   const cell = 11;
   const cols = Math.ceil(W / cell) + 1;
   const rows = Math.ceil(H / cell) + 1;
@@ -275,7 +276,7 @@ const dotsOf = (back: HTMLCanvasElement, W: number, H: number, colour: string) =
       g.arc(x, r * cell, size, 0, Math.PI * 2);
     }
   g.fill();
-  cachedDots = { back, image };
+  cachedDots.set(back, image);
   return image;
 };
 
@@ -357,9 +358,10 @@ const tear = (ctx: Ctx, back: HTMLCanvasElement, W: number, H: number, colour: s
 };
 
 /** The background smeared sideways, for the zigzag. Kept while the background stays the same. */
-let cachedSmear: { back: HTMLCanvasElement; image: HTMLCanvasElement } | null = null;
+const cachedSmear = new WeakMap<HTMLCanvasElement, HTMLCanvasElement>();
 const smearOf = (back: HTMLCanvasElement) => {
-  if (cachedSmear?.back === back) return cachedSmear.image;
+  const kept = cachedSmear.get(back);
+  if (kept) return kept;
   const image = canvas(back.width, back.height);
   const g = image.getContext("2d")!;
   // Each copy counts the same: the first is whole, the second half, the third a third…
@@ -367,7 +369,7 @@ const smearOf = (back: HTMLCanvasElement) => {
     g.globalAlpha = 1 / (i + 1);
     g.drawImage(back, (i % 2 ? 1 : -1) * Math.ceil(i / 2) * back.width * 0.0035, 0);
   }
-  cachedSmear = { back, image };
+  cachedSmear.set(back, image);
   return image;
 };
 

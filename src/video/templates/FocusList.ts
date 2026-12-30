@@ -34,11 +34,13 @@ type Pic = CanvasImageSource & { width: number; height: number };
 
 /**
  * The photo over the whole video, kept while the photo, its frame and the size stay the same.
+ * The last two are kept: the preview and an export in the background take turns.
  */
-let cachedPhoto: { key: unknown[]; image: HTMLCanvasElement } | null = null;
+let cachedPhotos: { key: unknown[]; image: HTMLCanvasElement }[] = [];
 const photoPart = (photo: Pic, frame: PhotoFrame, dim: number, k: number) => {
   const key = [photo, frame, dim, k];
-  if (cachedPhoto && key.every((v, i) => v === cachedPhoto!.key[i])) return cachedPhoto.image;
+  const kept = cachedPhotos.find((c) => key.every((v, i) => v === c.key[i]));
+  if (kept) return kept.image;
   const image = canvas(Math.round(PHOTO.w * k), Math.round(H * k));
   const p = image.getContext("2d")!;
   p.imageSmoothingQuality = "high";
@@ -49,7 +51,7 @@ const photoPart = (photo: Pic, frame: PhotoFrame, dim: number, k: number) => {
   p.drawImage(photo, (PHOTO.w - pw) * frame.x, (H - ph) * frame.y, pw, ph);
   p.fillStyle = `rgba(0,0,0,${clamp(dim * 0.7)})`;
   p.fillRect(0, 0, PHOTO.w, H);
-  cachedPhoto = { key, image };
+  cachedPhotos = [...cachedPhotos.slice(-1), { key, image }];
   return image;
 };
 

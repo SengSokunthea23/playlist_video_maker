@@ -259,19 +259,23 @@ const innerShadows = (
   }
 };
 
-/** The photo over the whole video, kept while the photo, its frame and the size stay the same. */
-let cachedPhoto: {
+/**
+ * The photo over the whole video, kept while the photo, its frame and the size stay the same.
+ * The last two are kept: the preview and an export in the background take turns.
+ */
+let cachedPhotos: {
   key: unknown[];
   image: HTMLCanvasElement;
   soft: HTMLCanvasElement;
   frost: HTMLCanvasElement;
-} | null = null;
+}[] = [];
 const photoLayer = (photo: Pic, frame: PhotoFrame, dim: number, k: number, look: Look) => {
   // The photo's own blur, and how frosted the glass panel is (its background blur).
   const photoBlur = blurOf(glassEffects(look, "photo"));
   const panelBlur = blurOf(glassEffects(look, "panel"));
   const key = [photo, frame, dim, k, photoBlur, panelBlur];
-  if (cachedPhoto && key.every((v, i) => v === cachedPhoto!.key[i])) return cachedPhoto;
+  const kept = cachedPhotos.find((c) => key.every((v, i) => v === c.key[i]));
+  if (kept) return kept;
   const image = canvas(Math.round(W * k), Math.round(H * k));
   const g = image.getContext("2d")!;
   g.imageSmoothingQuality = "high";
@@ -296,8 +300,9 @@ const photoLayer = (photo: Pic, frame: PhotoFrame, dim: number, k: number, look:
   const fr = frost.getContext("2d")!;
   fr.filter = `blur(${40 * k}px)`;
   fr.drawImage(image, 0, 0);
-  cachedPhoto = { key, image, soft, frost };
-  return cachedPhoto;
+  const made = { key, image, soft, frost };
+  cachedPhotos = [...cachedPhotos.slice(-1), made];
+  return made;
 };
 
 /**

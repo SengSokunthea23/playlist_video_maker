@@ -14,6 +14,7 @@ import {
   exportSound,
   exportVideo,
   fpsBits,
+  longSide,
   videoBitrate,
 } from "../video/exporter";
 import { drawCover, loadCoverPictures } from "../video/cover";
@@ -39,7 +40,18 @@ type State =
       /** Every frame is drawn: how much of finishing the file is done, 0–1, and when it began. */
       finishing?: { part: number; since: number };
     }
-  | { step: "ready"; blob: Blob | null; url: string; error?: string; saved?: boolean; files: string[] };
+  | {
+      step: "ready";
+      blob: Blob | null;
+      url: string;
+      error?: string;
+      saved?: boolean;
+      onDisk?: boolean;
+      files: string[];
+    };
+
+/** What the export is at, for the page around it: being made, made but not saved, or made and saved. */
+export type ExportPhase = "choose" | "working" | "unsaved" | "done";
 
 const TEST_SECONDS = 12;
 const RATES = [24, 25, 30, 50, 60] as const;
@@ -93,11 +105,26 @@ type Props = {
   onCover: () => void;
   /** The cover maker is open; when it closes, the cover here is drawn again. */
   covering: boolean;
+  /** Out of the way: a small card in the corner shows how far it is, and says when the file is ready. */
+  background: boolean;
+  /** No card while the file is being made: the page shows the percentage itself. */
+  quiet: boolean;
+  onBackground: () => void;
+  /** Brings the window back from the background. */
+  onShow: () => void;
+  /** What it is at, and while it is being made, the text of how far. */
+  onPhase: (phase: ExportPhase, far: string) => void;
   onClose: () => void;
 };
 
-export const ExportDialog = ({ scene, clip, onCover, covering, onClose }: Props) => {
+export const ExportDialog = (props: Props) => {
+  const { onCover, covering, background, quiet, onBackground, onShow, onPhase, onClose } = props;
+  // From the start of an export it keeps the project it began with, whatever is opened or changed meanwhile.
+  const [begun, setBegun] = useState<Pick<Props, "scene" | "clip"> | null>(null);
+  const { scene, clip } = begun ?? props;
   const dialog = useRef<HTMLDialogElement>(null);
+  const sharing = useRef(background);
+  sharing.current = background;
   const abort = useRef<AbortController | null>(null);
   const [state, setState] = useState<State>({ step: "choose" });
   const [height, setHeight] = useState<Height>(1080);
@@ -163,7 +190,7 @@ export const ExportDialog = ({ scene, clip, onCover, covering, onClose }: Props)
   const bitrate = quality ? videoBitrate(height) * quality * CODECS[codec].thrift * fpsBits(fps) : mbps * 1_000_000;
   const soundBits = sound === "wav" ? WAV_BITRATE : AUDIO_BITRATE;
   const bytes = (((withVideo ? bitrate + AUDIO_BITRATE : 0) + (withSound ? soundBits : 0)) * seconds) / 8;
-  const wide = (value: number) => (portrait ? `${value} × ${(value * 16) / 9}` : `${(value * 16) / 9} × ${value}`);
+  const wide = (value: Height) => (portrait ? `${value} × ${longSide(value)}` : `${longSide(value)} × ${value}`);
 
   // The cover, as the thumbnail maker has it for this template.
   const slot = keyOf(scene.settings.look);
@@ -188,10 +215,11 @@ export const ExportDialog = ({ scene, clip, onCover, covering, onClose }: Props)
     return new Promise<Blob | null>((resolve) => out.toBlob(resolve, "image/jpeg", 0.93));
   };
 
+  useEffect(() => () => abort.current?.abort(), []);
   useEffect(() => {
-    dialog.current?.showModal();
-    return () => abort.current?.abort();
-  }, []);
+    if (background) dialog.current?.close();
+    else if (!dialog.current?.open) dialog.current?.showModal();
+  }, [background]);
   const url = state.step === "ready" ? state.url : "";
   useEffect(() => () => URL.revokeObjectURL(url), [url]);
 
@@ -224,6 +252,7 @@ export const ExportDialog = ({ scene, clip, onCover, covering, onClose }: Props)
       }
     }
     const { from, to } = span;
+    setBegun({ scene, clip });
     abort.current = new AbortController();
     const startedAt = performance.now();
     const length = to - from;
@@ -240,9 +269,13 @@ export const ExportDialog = ({ scene, clip, onCover, covering, onClose }: Props)
     };
     /** A new file in the chosen folder; it is taken away again if making it fails. */
     let unfinished = "";
+    /** The main file, when it is written straight to disk, to show it afterwards. */
+    let written = file;
     const inFolder = async (kind: string) => {
       unfinished = await freeName(into!, stem, kind);
-      return into!.getFileHandle(unfinished, { create: true });
+      const handle = await into!.getFileHandle(unfinished, { create: true });
+      if (kind === ext) written = handle;
+      return handle;
     };
     const common = {
       scene: short ? { ...scene, opening: from } : scene,
@@ -250,6 +283,7 @@ export const ExportDialog = ({ scene, clip, onCover, covering, onClose }: Props)
       to,
       fade: Boolean(short),
       signal: abort.current.signal,
+      sharing: () => sharing.current,
     };
     try {
       let blob: Blob | null = null;
@@ -304,12 +338,15 @@ export const ExportDialog = ({ scene, clip, onCover, covering, onClose }: Props)
           made.push(`${stem}.jpg`);
         }
       }
+      const onDisk = !shown;
+      shown ??= (await written?.getFile().catch(() => null)) ?? null;
       setState({
         step: "ready",
         blob: shown,
         url: shown ? URL.createObjectURL(shown) : "",
-        saved: !shown,
-        files: made,
+        saved: onDisk,
+        onDisk,
+        files: made.length || !onDisk || !written ? made : [written.name],
       });
     } catch (error) {
       if (unfinished && into) void into.removeEntry(unfinished).catch(() => undefined);
@@ -375,349 +412,429 @@ export const ExportDialog = ({ scene, clip, onCover, covering, onClose }: Props)
   // Finishing the file is counted on its own, from 0 % again.
   const finishing = working ? state.finishing : undefined;
   const progress = finishing ? finishing.part : working ? state.done / Math.max(1, state.total) : 0;
+  const phase: ExportPhase = state.step === "ready" ? (state.saved ? "done" : "unsaved") : state.step;
+  const far = !working ? "" : finishing ? "Finishing…" : `Exporting ${Math.floor(progress * 100)}%`;
+  useEffect(() => onPhase(phase, far), [phase, far, onPhase]);
+  // Leaving the page would lose a video that is being made, or is not saved yet: the browser asks first.
+  useEffect(() => {
+    if (phase !== "working" && phase !== "unsaved") return;
+    const ask = (event: BeforeUnloadEvent) => event.preventDefault();
+    window.addEventListener("beforeunload", ask);
+    return () => window.removeEventListener("beforeunload", ask);
+  }, [phase]);
   const elapsed = working ? (performance.now() - (finishing?.since ?? state.startedAt)) / 1000 : 0;
 
-  return (
-    <dialog
-      ref={dialog}
-      className={state.step === "choose" ? "exportdialog" : undefined}
-      aria-labelledby="export-title"
-      onCancel={(event) => working && event.preventDefault()}
-      onClose={onClose}
-    >
-      <h2 id="export-title">
-        {state.step === "choose" ? "Export video" : working ? "Making your video" : "Your video is ready"}
-      </h2>
+  const howFar = `${finishing || progress >= 1 ? "Finishing the file… " : ""}${progress >= 1 ? "" : `${Math.floor(progress * 100)}%`}${
+    progress > 0.02 && progress < (finishing ? 0.95 : 1)
+      ? ` · about ${clock((elapsed / progress) * (1 - progress))} left`
+      : ""
+  }`;
+  // The browser's tab says it too, for when another tab is open.
+  const tabText = !background
+    ? ""
+    : working
+      ? `${finishing ? "Finishing" : `${Math.floor(progress * 100)}%`} · ${name}`
+      : state.step === "ready"
+        ? `✓ Completed · ${name}`
+        : "";
+  useEffect(() => {
+    if (!tabText) return;
+    const usual = document.title;
+    document.title = tabText;
+    return () => {
+      document.title = usual;
+    };
+  }, [tabText]);
 
-      {state.step === "choose" && (
-        <>
-          <div className="exportgrid">
-            <figure className="exportpreview">
-              <div className={portrait ? "frame tall" : "frame"}>
-                <canvas ref={preview} width={portrait ? 270 : 480} height={portrait ? 480 : 270} />
-                <button type="button" className="editcover" onClick={onCover}>
-                  Edit cover
-                </button>
-                <span className="badge">{clock(seconds)}</span>
-              </div>
-              <figcaption>
-                <b>{filename}</b>
-                <span>
-                  {withVideo ? `${wide(height)} · ${fps} fps · ` : ""}about {sizeText(bytes)}
-                </span>
-              </figcaption>
-              <label className="excheck">
-                <input type="checkbox" checked={withCover} onChange={(event) => setWithCover(event.target.checked)} />
-                <span>Save the cover too ({portrait ? "1080 × 1920" : "3840 × 2160"} JPG)</span>
-              </label>
-            </figure>
-            <div className="exportform">
-              <label className="exrow" htmlFor="export-name">
-                <span>Name</span>
-                <span className="exname">
-                  <input
-                    id="export-name"
-                    value={typedName ?? suggested}
-                    spellCheck={false}
-                    onChange={(event) => setTypedName(event.target.value)}
-                  />
-                  <i>.{ext}</i>
-                </span>
-              </label>
-              <div className="exrow">
-                <span>Export to</span>
-                {canFolder ? (
-                  <span className="exfolder">
-                    <button type="button" onClick={chooseFolder} title="Choose the folder exports are saved in">
-                      {folder ? `📁 ${folder.name}` : "📁 Choose a folder…"}
-                    </button>
-                    {folder && (
-                      <button
-                        type="button"
-                        className="icon"
-                        aria-label="Forget this folder"
-                        title="Forget this folder"
-                        onClick={() => {
-                          setFolder(null);
-                          void storage.saveFolder(null);
-                        }}
-                      >
-                        ✕
-                      </button>
-                    )}
-                  </span>
-                ) : (
-                  <span>Your browser's Downloads</span>
-                )}
-              </div>
-              <div className="exrow">
-                <span>Length</span>
-                <div className="exseg" role="radiogroup" aria-label="Length">
-                  {(
-                    [
-                      ...(clip ? ([["short", "Short"]] as const) : []),
-                      ["all", "Whole"],
-                      ["part", "Part"],
-                      ["test", "Test"],
-                    ] as const
-                  ).map(([value, text]) => (
-                    <button
-                      key={value}
-                      type="button"
-                      role="radio"
-                      aria-checked={range === value}
-                      onClick={() => setRange(value)}
-                    >
-                      {text}
-                    </button>
-                  ))}
+  const card = background && !(quiet && working) && (
+    <aside className={`exportcard ${phase}`} aria-label="Export">
+      <div className="exportcard-text">
+        <b role="status">
+          {working ? "Exporting" : state.step === "ready" ? "✓ Export completed" : "The export did not finish"}
+        </b>
+        <span title={filename}>{filename}</span>
+        <small>
+          {working
+            ? howFar
+            : state.step === "ready"
+              ? (state.error ??
+                (state.onDisk ? "Saved in the place you chose" : state.saved ? "Saved" : "Not saved yet"))
+              : state.error}
+        </small>
+      </div>
+      {(phase === "done" || phase === "choose") && (
+        <button type="button" className="icon" aria-label="Close message" onClick={onClose}>
+          ✕
+        </button>
+      )}
+      {working && <progress value={progress} aria-label="Export progress" />}
+      <div className="exportcard-actions">
+        {phase === "unsaved" && (
+          <button type="button" onClick={save}>
+            Save file
+          </button>
+        )}
+        <button type="button" className={working ? undefined : "main"} onClick={onShow}>
+          {state.step === "ready" ? "View file" : "Show"}
+        </button>
+      </div>
+    </aside>
+  );
+
+  return (
+    <>
+      {card}
+      <dialog
+        ref={dialog}
+        className={state.step === "choose" ? "exportdialog" : undefined}
+        aria-labelledby="export-title"
+        onCancel={(event) => working && event.preventDefault()}
+        onClose={() => {
+          // Going to the background closes the window too, but the export goes on.
+          if (background) return;
+          if (working) onBackground();
+          else onClose();
+        }}
+      >
+        <h2 id="export-title">
+          {state.step === "choose" ? "Export video" : working ? "Making your video" : "Your video is ready"}
+        </h2>
+
+        {state.step === "choose" && (
+          <>
+            <div className="exportgrid">
+              <figure className="exportpreview">
+                <div className={portrait ? "frame tall" : "frame"}>
+                  <canvas ref={preview} width={portrait ? 270 : 480} height={portrait ? 480 : 270} />
+                  <button type="button" className="editcover" onClick={onCover}>
+                    Edit cover
+                  </button>
+                  <span className="badge">{clock(seconds)}</span>
                 </div>
-              </div>
-              <p className="exnote">
-                {range === "short" && clip
-                  ? `${clip.song.title}: ${clock(Math.floor(clip.start / FPS))} – ${clock(Math.floor((clip.start + clip.length) / FPS))}. Change it in the Short tab.`
-                  : range === "all"
-                    ? `The whole video, ${clock(total / FPS)}, with every song.`
-                    : range === "test"
-                      ? `${TEST_SECONDS} seconds around the first song change, to check the look and sound quickly.`
-                      : "Only the part between these times."}
-              </p>
-              {range === "part" && (
+                <figcaption>
+                  <b>{filename}</b>
+                  <span>
+                    {withVideo ? `${wide(height)} · ${fps} fps · ` : ""}about {sizeText(bytes)}
+                  </span>
+                </figcaption>
+                <label className="excheck">
+                  <input type="checkbox" checked={withCover} onChange={(event) => setWithCover(event.target.checked)} />
+                  <span>Save the cover too ({portrait ? "1080 × 1920" : "3840 × 2160"} JPG)</span>
+                </label>
+              </figure>
+              <div className="exportform">
+                <label className="exrow" htmlFor="export-name">
+                  <span>Name</span>
+                  <span className="exname">
+                    <input
+                      id="export-name"
+                      value={typedName ?? suggested}
+                      spellCheck={false}
+                      onChange={(event) => setTypedName(event.target.value)}
+                    />
+                    <i>.{ext}</i>
+                  </span>
+                </label>
                 <div className="exrow">
-                  <span>From – to</span>
-                  <div className="expart">
-                    <input
-                      aria-label="From"
-                      className={partFrom === null ? "wrong" : undefined}
-                      value={partText.from}
-                      onChange={(event) => setPartText((p) => ({ ...p, from: event.target.value }))}
-                    />
-                    <i>–</i>
-                    <input
-                      aria-label="To"
-                      className={partTo === null ? "wrong" : undefined}
-                      value={partText.to}
-                      onChange={(event) => setPartText((p) => ({ ...p, to: event.target.value }))}
-                    />
+                  <span>Export to</span>
+                  {canFolder ? (
+                    <span className="exfolder">
+                      <button type="button" onClick={chooseFolder} title="Choose the folder exports are saved in">
+                        {folder ? `📁 ${folder.name}` : "📁 Choose a folder…"}
+                      </button>
+                      {folder && (
+                        <button
+                          type="button"
+                          className="icon"
+                          aria-label="Forget this folder"
+                          title="Forget this folder"
+                          onClick={() => {
+                            setFolder(null);
+                            void storage.saveFolder(null);
+                          }}
+                        >
+                          ✕
+                        </button>
+                      )}
+                    </span>
+                  ) : (
+                    <span>Your browser's Downloads</span>
+                  )}
+                </div>
+                <div className="exrow">
+                  <span>Length</span>
+                  <div className="exseg" role="radiogroup" aria-label="Length">
+                    {(
+                      [
+                        ...(clip ? ([["short", "Short"]] as const) : []),
+                        ["all", "Whole"],
+                        ["part", "Part"],
+                        ["test", "Test"],
+                      ] as const
+                    ).map(([value, text]) => (
+                      <button
+                        key={value}
+                        type="button"
+                        role="radio"
+                        aria-checked={range === value}
+                        onClick={() => setRange(value)}
+                      >
+                        {text}
+                      </button>
+                    ))}
                   </div>
                 </div>
-              )}
-              <label className="excheck exhead">
-                <input
-                  type="checkbox"
-                  checked={withVideo}
-                  onChange={(event) => {
-                    setWithVideo(event.target.checked);
-                    if (!event.target.checked) setWithSound(true);
-                  }}
-                />
-                <b>Video</b>
-              </label>
-              {withVideo && (
-                <>
-                  <label className="exrow" htmlFor="export-size">
-                    <span>Resolution</span>
-                    <select
-                      id="export-size"
-                      value={height}
-                      onChange={(event) => setHeight(Number(event.target.value) as Height)}
-                    >
-                      {HEIGHTS.map(([value, text]) => (
-                        <option key={value} value={value}>
-                          {text} · {wide(value)}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                <p className="exnote">
+                  {range === "short" && clip
+                    ? `${clip.song.title}: ${clock(Math.floor(clip.start / FPS))} – ${clock(Math.floor((clip.start + clip.length) / FPS))}. Change it in the Short tab.`
+                    : range === "all"
+                      ? `The whole video, ${clock(total / FPS)}, with every song.`
+                      : range === "test"
+                        ? `${TEST_SECONDS} seconds around the first song change, to check the look and sound quickly.`
+                        : "Only the part between these times."}
+                </p>
+                {range === "part" && (
                   <div className="exrow">
-                    <span>Bit rate</span>
-                    <div className="exseg" role="radiogroup" aria-label="Bit rate">
-                      {QUALITIES.map(([value, text, note]) => (
-                        <button
-                          key={text}
-                          type="button"
-                          role="radio"
-                          title={note}
-                          aria-checked={quality === value}
-                          onClick={() => setQuality(value)}
-                        >
-                          {text}
-                        </button>
-                      ))}
+                    <span>From – to</span>
+                    <div className="expart">
+                      <input
+                        aria-label="From"
+                        className={partFrom === null ? "wrong" : undefined}
+                        value={partText.from}
+                        onChange={(event) => setPartText((p) => ({ ...p, from: event.target.value }))}
+                      />
+                      <i>–</i>
+                      <input
+                        aria-label="To"
+                        className={partTo === null ? "wrong" : undefined}
+                        value={partText.to}
+                        onChange={(event) => setPartText((p) => ({ ...p, to: event.target.value }))}
+                      />
                     </div>
                   </div>
-                  {quality === 0 && (
-                    <label className="exrow" htmlFor="export-mbps">
-                      <span>Mbps</span>
-                      <input
-                        id="export-mbps"
-                        type="number"
-                        min={1}
-                        max={100}
-                        value={mbps}
-                        onChange={(event) => setMbps(Math.min(100, Math.max(1, Number(event.target.value) || 1)))}
-                      />
+                )}
+                <label className="excheck exhead">
+                  <input
+                    type="checkbox"
+                    checked={withVideo}
+                    onChange={(event) => {
+                      setWithVideo(event.target.checked);
+                      if (!event.target.checked) setWithSound(true);
+                    }}
+                  />
+                  <b>Video</b>
+                </label>
+                {withVideo && (
+                  <>
+                    <label className="exrow" htmlFor="export-size">
+                      <span>Resolution</span>
+                      <select
+                        id="export-size"
+                        value={height}
+                        onChange={(event) => setHeight(Number(event.target.value) as Height)}
+                      >
+                        {HEIGHTS.map(([value, text]) => (
+                          <option key={value} value={value}>
+                            {text} · {wide(value)}
+                          </option>
+                        ))}
+                      </select>
                     </label>
-                  )}
-                  <label className="exrow" htmlFor="export-codec">
-                    <span>Codec</span>
-                    <select id="export-codec" value={codec} onChange={(event) => setCodec(event.target.value as Codec)}>
-                      {(Object.keys(CODECS) as Codec[]).map((id) => (
-                        <option key={id} value={id}>
-                          {CODECS[id].name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="exrow" htmlFor="export-format">
+                    <div className="exrow">
+                      <span>Bit rate</span>
+                      <div className="exseg" role="radiogroup" aria-label="Bit rate">
+                        {QUALITIES.map(([value, text, note]) => (
+                          <button
+                            key={text}
+                            type="button"
+                            role="radio"
+                            title={note}
+                            aria-checked={quality === value}
+                            onClick={() => setQuality(value)}
+                          >
+                            {text}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    {quality === 0 && (
+                      <label className="exrow" htmlFor="export-mbps">
+                        <span>Mbps</span>
+                        <input
+                          id="export-mbps"
+                          type="number"
+                          min={1}
+                          max={100}
+                          value={mbps}
+                          onChange={(event) => setMbps(Math.min(100, Math.max(1, Number(event.target.value) || 1)))}
+                        />
+                      </label>
+                    )}
+                    <label className="exrow" htmlFor="export-codec">
+                      <span>Codec</span>
+                      <select
+                        id="export-codec"
+                        value={codec}
+                        onChange={(event) => setCodec(event.target.value as Codec)}
+                      >
+                        {(Object.keys(CODECS) as Codec[]).map((id) => (
+                          <option key={id} value={id}>
+                            {CODECS[id].name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="exrow" htmlFor="export-format">
+                      <span>Format</span>
+                      <select
+                        id="export-format"
+                        value={container}
+                        onChange={(event) => setContainer(event.target.value as Container)}
+                      >
+                        {containers.map((id) => (
+                          <option key={id} value={id}>
+                            {id}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <p className="exnote">{CODECS[codec].note}.</p>
+                    <div className="exrow">
+                      <span>Frame rate</span>
+                      <div className="exseg" role="radiogroup" aria-label="Frame rate">
+                        {RATES.map((value) => (
+                          <button
+                            key={value}
+                            type="button"
+                            role="radio"
+                            aria-checked={fps === value}
+                            title={value === FPS ? "The video's own pace" : `${value} frames a second`}
+                            onClick={() => setFps(value)}
+                          >
+                            {value}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <p className="exnote">
+                      {fps === FPS
+                        ? "24 fps is the video's own pace: the smallest file and the quickest export."
+                        : fps > 30
+                          ? `${fps} fps: the smoothest movement, but the export takes about ${Math.round((fps / FPS) * 10) / 10}× as long and the file is bigger.`
+                          : `${fps} fps: a little smoother movement; the export takes a little longer.`}
+                    </p>
+                    <div className="exrow">
+                      <span>Color space</span>
+                      <span>Rec. 709 SDR</span>
+                    </div>
+                  </>
+                )}
+                <label className="excheck exhead">
+                  <input
+                    type="checkbox"
+                    checked={withSound}
+                    // Something is always exported.
+                    disabled={!withVideo}
+                    onChange={(event) => setWithSound(event.target.checked)}
+                  />
+                  <b>Audio</b>
+                  <small>the sound as its own file</small>
+                </label>
+                {withSound && (
+                  <label className="exrow" htmlFor="export-sound">
                     <span>Format</span>
                     <select
-                      id="export-format"
-                      value={container}
-                      onChange={(event) => setContainer(event.target.value as Container)}
+                      id="export-sound"
+                      value={sound}
+                      onChange={(event) => setSound(event.target.value as SoundFormat)}
                     >
-                      {containers.map((id) => (
-                        <option key={id} value={id}>
-                          {id}
-                        </option>
-                      ))}
+                      <option value="m4a">M4A (AAC)</option>
+                      <option value="wav">WAV (full quality)</option>
                     </select>
                   </label>
-                  <p className="exnote">{CODECS[codec].note}.</p>
-                  <div className="exrow">
-                    <span>Frame rate</span>
-                    <div className="exseg" role="radiogroup" aria-label="Frame rate">
-                      {RATES.map((value) => (
-                        <button
-                          key={value}
-                          type="button"
-                          role="radio"
-                          aria-checked={fps === value}
-                          title={value === FPS ? "The video's own pace" : `${value} frames a second`}
-                          onClick={() => setFps(value)}
-                        >
-                          {value}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                  <p className="exnote">
-                    {fps === FPS
-                      ? "24 fps is the video's own pace: the smallest file and the quickest export."
-                      : fps > 30
-                        ? `${fps} fps: the smoothest movement, but the export takes about ${Math.round((fps / FPS) * 10) / 10}× as long and the file is bigger.`
-                        : `${fps} fps: a little smoother movement; the export takes a little longer.`}
-                  </p>
-                  <div className="exrow">
-                    <span>Color space</span>
-                    <span>Rec. 709 SDR</span>
-                  </div>
-                </>
-              )}
-              <label className="excheck exhead">
-                <input
-                  type="checkbox"
-                  checked={withSound}
-                  // Something is always exported.
-                  disabled={!withVideo}
-                  onChange={(event) => setWithSound(event.target.checked)}
-                />
-                <b>Audio</b>
-                <small>the sound as its own file</small>
-              </label>
-              {withSound && (
-                <label className="exrow" htmlFor="export-sound">
-                  <span>Format</span>
-                  <select
-                    id="export-sound"
-                    value={sound}
-                    onChange={(event) => setSound(event.target.value as SoundFormat)}
-                  >
-                    <option value="m4a">M4A (AAC)</option>
-                    <option value="wav">WAV (full quality)</option>
-                  </select>
-                </label>
+                )}
+              </div>
+            </div>
+            {state.error && (
+              <p className="problem" role="alert">
+                {state.error}
+              </p>
+            )}
+            <div className="actions exactions">
+              <button type="button" className="exchapters" onClick={copy} title={chapters}>
+                {copied ? "Chapters copied ✓" : "Copy YouTube chapters"}
+              </button>
+              <span className="exsize">
+                Duration {clock(seconds)} · Size about {sizeText(bytes)}
+              </span>
+              <button type="button" onClick={() => dialog.current?.close()}>
+                Close
+              </button>
+              <button type="button" className="main" onClick={start} disabled={range === "part" && !partOk}>
+                Export
+              </button>
+            </div>
+          </>
+        )}
+
+        {working && (
+          <>
+            <p className="hint">{filename}</p>
+            <progress value={progress} aria-label="Export progress" />
+            <p>{howFar}</p>
+            <p className="hint">
+              Keep this page open. Nothing is uploaded; your computer makes the video. You can go on with other projects
+              meanwhile; the next export can start when this one is done.
+            </p>
+            <div className="actions">
+              <button type="button" onClick={() => abort.current?.abort()}>
+                Stop
+              </button>
+              <button type="button" className="main" onClick={onBackground}>
+                Continue in background
+              </button>
+            </div>
+          </>
+        )}
+
+        {state.step === "ready" && (
+          <>
+            {!state.blob ? (
+              <p>Saved in the place you chose.</p>
+            ) : !withVideo ? (
+              <audio src={state.url} controls />
+            ) : (
+              <video src={state.url} controls playsInline className={portrait ? "tall" : ""} />
+            )}
+            {state.files.length > 0 && <p className="hint">Saved: {state.files.join(", ")}</p>}
+            {state.error && (
+              <p className="problem" role="alert">
+                {state.error}
+              </p>
+            )}
+            {withVideo && <YouTubeTags title={fullTitle(words, look.design)} lines={tagLines} songs={tagSongs} />}
+            {range === "all" && (
+              <details>
+                <summary>YouTube chapters</summary>
+                <pre>{chapters}</pre>
+                <button type="button" onClick={copy}>
+                  {copied ? "Copied" : "Copy chapters"}
+                </button>
+              </details>
+            )}
+            <div className="actions">
+              <button type="button" onClick={() => dialog.current?.close()}>
+                Close
+              </button>
+              {state.blob && !state.onDisk && (
+                <button type="button" className="main" onClick={save}>
+                  {state.saved ? "Save again" : "Save file"}
+                </button>
               )}
             </div>
-          </div>
-          {state.error && (
-            <p className="problem" role="alert">
-              {state.error}
-            </p>
-          )}
-          <div className="actions exactions">
-            <button type="button" className="exchapters" onClick={copy} title={chapters}>
-              {copied ? "Chapters copied ✓" : "Copy YouTube chapters"}
-            </button>
-            <span className="exsize">
-              Duration {clock(seconds)} · Size about {sizeText(bytes)}
-            </span>
-            <button type="button" onClick={() => dialog.current?.close()}>
-              Close
-            </button>
-            <button type="button" className="main" onClick={start} disabled={range === "part" && !partOk}>
-              Export
-            </button>
-          </div>
-        </>
-      )}
-
-      {working && (
-        <>
-          <progress value={progress} aria-label="Export progress" />
-          <p>
-            {finishing && "Finishing the file… "}
-            {progress >= 1 ? "Finishing the file…" : `${Math.floor(progress * 100)}%`}
-            {progress > 0.02 &&
-              progress < (finishing ? 0.95 : 1) &&
-              ` · about ${clock((elapsed / progress) * (1 - progress))} left`}
-          </p>
-          <p className="hint">Keep this page open. Nothing is uploaded; your computer makes the video.</p>
-          <div className="actions">
-            <button type="button" onClick={() => abort.current?.abort()}>
-              Stop
-            </button>
-          </div>
-        </>
-      )}
-
-      {state.step === "ready" && (
-        <>
-          {!state.blob ? (
-            <p>Saved in the place you chose.</p>
-          ) : state.blob.type.startsWith("audio") ? (
-            <audio src={state.url} controls />
-          ) : (
-            <video src={state.url} controls playsInline className={portrait ? "tall" : ""} />
-          )}
-          {state.files.length > 0 && <p className="hint">Saved: {state.files.join(", ")}</p>}
-          {state.error && (
-            <p className="problem" role="alert">
-              {state.error}
-            </p>
-          )}
-          {withVideo && <YouTubeTags title={fullTitle(words, look.design)} lines={tagLines} songs={tagSongs} />}
-          {range === "all" && (
-            <details>
-              <summary>YouTube chapters</summary>
-              <pre>{chapters}</pre>
-              <button type="button" onClick={copy}>
-                {copied ? "Copied" : "Copy chapters"}
-              </button>
-            </details>
-          )}
-          <div className="actions">
-            <button type="button" onClick={() => dialog.current?.close()}>
-              Close
-            </button>
-            {state.blob && (
-              <button type="button" className="main" onClick={save}>
-                {state.saved ? "Save again" : "Save file"}
-              </button>
-            )}
-          </div>
-        </>
-      )}
-    </dialog>
+          </>
+        )}
+      </dialog>
+    </>
   );
 };

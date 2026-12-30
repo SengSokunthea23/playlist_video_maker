@@ -9,7 +9,8 @@ import {
   progressGradient,
 } from "./video/templates/GlassList";
 import { BANDS, FPS, analyse, clock } from "./video/audio";
-import { ExportDialog } from "./components/ExportDialog";
+import { PanelNav, showPart } from "./components/PanelNav";
+import { ExportDialog, type ExportPhase } from "./components/ExportDialog";
 import { ShortPanel } from "./components/ShortPanel";
 import { GradientEditor } from "./components/GradientEditor";
 import { LayerTree, type LayerNode, type Place } from "./components/LayerTree";
@@ -651,6 +652,17 @@ export const App = () => {
   }, [notice]);
   const [dropping, setDropping] = useState(false);
   const [exporting, setExporting] = useState(false);
+  /** The export goes on in a corner of the page while you do something else. */
+  const [exportBack, setExportBack] = useState(false);
+  const [exportPhase, setExportPhase] = useState<ExportPhase>("choose");
+  const [exportFar, setExportFar] = useState("");
+  const onExportPhase = useCallback((phase: ExportPhase, far: string) => {
+    setExportPhase(phase);
+    setExportFar(far);
+  }, []);
+  /** A new number is a new export window. */
+  const [exportTurn, setExportTurn] = useState(0);
+  const previewOff = exporting && !exportBack;
   const [uploading, setUploading] = useState(false);
   const [thumbnail, setThumbnail] = useState(false);
   // The page opens on the projects, as a video editor does.
@@ -1116,11 +1128,15 @@ export const App = () => {
   };
   const latest = useRef(scene);
   latest.current = scene;
+  // While another project opens there is no scene for a moment; an export in the background stays.
+  const lastScene = useRef(scene);
+  if (scene) lastScene.current = scene;
+  const exportScene = scene ?? lastScene.current;
 
   // One drawing loop for the life of the page; it stops while the export needs the computer.
   const { frame, pause, playing } = player;
   useEffect(() => {
-    if (exporting || !canvas.current) return;
+    if (previewOff || !canvas.current) return;
     const renderer = new Renderer(canvas.current, Math.min(1, window.innerWidth < 700 ? 0.5 : 1));
     let id = 0;
     let shown = -1;
@@ -1136,7 +1152,7 @@ export const App = () => {
     };
     loop();
     return () => cancelAnimationFrame(id);
-  }, [exporting, frame]);
+  }, [previewOff, frame]);
 
   // "Play this part" stops where the short ends. A timer also works while the tab is hidden.
   useEffect(() => {
@@ -3222,13 +3238,16 @@ export const App = () => {
         <button
           type="button"
           className="main"
-          disabled={!songs.length || !scene || Boolean(adding)}
+          disabled={!(exporting && exportBack) && (!songs.length || !scene || Boolean(adding))}
           onClick={() => {
             player.pause();
+            // One export at a time: the one in the background is shown, unless it is made and saved.
+            if (exporting && (exportPhase === "done" || exportPhase === "choose")) setExportTurn((n) => n + 1);
+            setExportBack(false);
             setExporting(true);
           }}
         >
-          Export
+          {exporting && exportBack && exportPhase === "working" ? exportFar : "Export"}
         </button>
       </header>
 
@@ -3396,10 +3415,7 @@ export const App = () => {
                             ? "phonk-lights"
                             : "phonk-cover";
                       if (["photo", "eyebrow", "panel", "cover"].includes(node.id))
-                        setTimeout(
-                          () => document.getElementById(group)?.scrollIntoView({ block: "center", behavior: "smooth" }),
-                          60,
-                        );
+                        setTimeout(() => showPart(group), 60);
                     }
                   }}
                   onToggle={toggleNode}
@@ -4142,13 +4158,13 @@ export const App = () => {
                 if (id.startsWith("el:")) {
                   setSelEl(id.slice(3));
                   setTab("Design");
-                  setTimeout(() => document.getElementById("anim-in")?.scrollIntoView({ block: "center" }), 60);
+                  setTimeout(() => showPart("anim-in", "center"), 60);
                 } else if (layered) pick(id as TrackLayer);
                 else {
                   setPickedTrack(id);
                   setTab("Design");
                   // Its animation settings are at the end of the Design tab.
-                  setTimeout(() => document.getElementById("anim-in")?.scrollIntoView({ block: "center" }), 60);
+                  setTimeout(() => showPart("anim-in", "center"), 60);
                 }
               }}
               onClip={(id, start, end) => editClip(id, { start, end })}
@@ -4159,20 +4175,23 @@ export const App = () => {
 
         <aside className="right" aria-label="Design settings">
           <Resizer side="right" width={widths.right} onChange={(right) => setWidths((w) => ({ ...w, right }))} />
-          <div className="tabs" role="tablist">
-            {TABS.filter((name) => name !== "Short" || clip).map((name) => (
-              <button
-                key={name}
-                type="button"
-                role="tab"
-                id={`tab-${name}`}
-                aria-selected={tab === name}
-                aria-controls="tab-panel"
-                onClick={() => setTab(name)}
-              >
-                {name}
-              </button>
-            ))}
+          <div className="righthead">
+            <div className="tabs" role="tablist">
+              {TABS.filter((name) => name !== "Short" || clip).map((name) => (
+                <button
+                  key={name}
+                  type="button"
+                  role="tab"
+                  id={`tab-${name}`}
+                  aria-selected={tab === name}
+                  aria-controls="tab-panel"
+                  onClick={() => setTab(name)}
+                >
+                  {name}
+                </button>
+              ))}
+            </div>
+            <PanelNav panelId="tab-panel" />
           </div>
           <div className="panel" id="tab-panel" role="tabpanel" aria-labelledby={`tab-${tab}`}>
             {tab === "Short" && clip && (
@@ -5864,13 +5883,28 @@ export const App = () => {
           onClose={() => setUploading(false)}
         />
       )}
-      {exporting && scene && (
+      {exporting && exportScene && (
         <ExportDialog
-          scene={scene}
+          key={exportTurn}
+          scene={exportScene}
           clip={clip}
           covering={thumbnail}
           onCover={() => setThumbnail(true)}
-          onClose={() => setExporting(false)}
+          background={exportBack}
+          onBackground={() => {
+            setExportBack(true);
+            setHome(true);
+          }}
+          onShow={() => {
+            player.pause();
+            setExportBack(false);
+          }}
+          quiet={!home}
+          onPhase={onExportPhase}
+          onClose={() => {
+            setExporting(false);
+            setExportBack(false);
+          }}
         />
       )}
       {thumbnail && scene && <ThumbnailDialog video={scene} onClose={() => setThumbnail(false)} />}

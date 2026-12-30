@@ -39,9 +39,11 @@ allow video export on secure sites. On Vercel or Netlify the build command is
 - Cover (thumbnail) maker: the design, a moment of the video or a picture from your computer,
   with your own text; JPG, PNG or WebP at 0.5x to 4x (3x is 3840 × 2160 for YouTube)
 - Layers you add have Transform (scale, position, rotate, align) and blend modes
+- Shortcuts to each section of the settings, and one button that folds them all
 - Full screen preview and a Details window
 - Hide the side panels and the timeline for a bigger preview: tabs at the edges, or Ctrl+\ for all
 - Glass, solid or no list background; bars, wave or dots; any colour; two Khmer fonts
+- An export can go on in the background while you work on other projects; a card says when it is done
 - A 12-second test clip before a long export
 - YouTube chapters to copy after a full export, and tags within YouTube's 500 characters
 - Songs, photo and settings are remembered in the same browser
