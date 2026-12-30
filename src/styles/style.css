@@ -5888,3 +5888,94 @@ dialog.uploaddialog {
   color: var(--light);
   font-weight: 600;
 }
+
+/* Tabs at the edges of the preview that hide the panels beside it, for a bigger video */
+.fold {
+  position: absolute;
+  z-index: 21;
+  display: grid;
+  place-items: center;
+  min-height: 0;
+  padding: 0;
+  background: var(--raised);
+  color: var(--quiet);
+  box-shadow: 0 0 0 1px var(--line);
+}
+.fold:hover:not(:disabled) {
+  background: var(--light);
+  color: var(--light-ink);
+}
+.fold.left,
+.fold.right {
+  top: 50%;
+  width: 18px;
+  height: 64px;
+  transform: translateY(-50%);
+}
+.fold.left {
+  left: 0;
+  border-radius: 0 8px 8px 0;
+}
+.fold.right {
+  right: 0;
+  border-radius: 8px 0 0 8px;
+}
+.fold.bottom {
+  bottom: 0;
+  left: 50%;
+  width: 64px;
+  height: 12px;
+  border-radius: 6px 6px 0 0;
+  transform: translateX(-50%);
+}
+.fold.right svg,
+.fold.left.folded svg {
+  transform: rotate(180deg);
+}
+.fold.right.folded svg {
+  transform: none;
+}
+.fold.bottom svg {
+  transform: rotate(-90deg);
+}
+.fold.bottom.folded svg {
+  transform: rotate(90deg);
+}
+.screen:fullscreen .fold {
+  display: none;
+}
+@media (min-width: 980px) {
+  aside.left {
+    grid-column: 1;
+  }
+  .stage {
+    grid-column: 2;
+  }
+  aside.right {
+    grid-column: 3;
+  }
+  main > * {
+    grid-row: 1;
+  }
+  main.no-left {
+    --left: 0px !important;
+  }
+  main.no-right {
+    --right: 0px !important;
+  }
+  .no-left > aside.left,
+  .no-right > aside.right,
+  .no-bottom .tl-view,
+  .no-bottom .resizer.bottom {
+    display: none;
+  }
+  .no-bottom .transport {
+    height: auto !important;
+  }
+}
+@media (max-width: 979px) {
+  .fold,
+  .foldall {
+    display: none;
+  }
+}

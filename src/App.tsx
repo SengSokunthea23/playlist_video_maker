@@ -303,6 +303,26 @@ const capture = (event: React.PointerEvent<Element>) => {
 };
 
 const PANELS = "playlist-video-panels";
+const FOLDED = "playlist-video-folded";
+type Side = "left" | "right" | "bottom";
+const ALL_OPEN: Record<Side, boolean> = { left: false, right: false, bottom: false };
+const SIDE_NAMES: Record<Side, string> = { left: "left panel", right: "right panel", bottom: "timeline" };
+
+/** The tab at an edge of the preview that hides the panel beside it, and brings it back. */
+const Fold = ({ side, folded, onToggle }: { side: Side; folded: boolean; onToggle: () => void }) => (
+  <button
+    type="button"
+    className={`fold ${side}${folded ? " folded" : ""}`}
+    aria-expanded={!folded}
+    aria-label={`${folded ? "Show" : "Hide"} the ${SIDE_NAMES[side]}`}
+    title={`${folded ? "Show" : "Hide"} the ${SIDE_NAMES[side]}`}
+    onClick={onToggle}
+  >
+    <svg viewBox="0 0 10 10" width="10" height="10" fill="none" stroke="currentColor" aria-hidden="true">
+      <path d="M6.5 1.5 3 5l3.5 3.5" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  </button>
+);
 const PANEL_MIN = 220;
 const PANEL_MAX = 520;
 
@@ -662,6 +682,24 @@ export const App = () => {
       // Not remembered in private browsing; still works.
     }
   }, [widths]);
+  /** The panels hidden to give the preview more room. */
+  const [folded, setFolded] = useState<Record<Side, boolean>>(() => {
+    try {
+      return { ...ALL_OPEN, ...JSON.parse(localStorage.getItem(FOLDED) ?? "{}") };
+    } catch {
+      return ALL_OPEN;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem(FOLDED, JSON.stringify(folded));
+    } catch {
+      // Not remembered in private browsing; still works.
+    }
+  }, [folded]);
+  const fold = (side: Side) => setFolded((f) => ({ ...f, [side]: !f[side] }));
+  const allFolded = folded.left && folded.right && folded.bottom;
+  const foldAll = () => setFolded(allFolded ? ALL_OPEN : { left: true, right: true, bottom: true });
   /** Play Card 16:9: the layer selected in the preview or the layer list, as in a design tool; null is the page. */
   const [sel, setSel] = useState<EffectLayer | null>(null);
   /** The part of the preview under the pointer: a settings layer, or "credit" for the line below the name. */
@@ -2087,6 +2125,12 @@ export const App = () => {
   keys.current = (event: KeyboardEvent) => {
     // On the home screen there is nothing to edit.
     if (home) return;
+    // Ctrl+\ hides or shows all the panels, as in Figma, wherever the focus is.
+    if ((event.ctrlKey || event.metaKey) && event.code === "Backslash") {
+      event.preventDefault();
+      if (!event.repeat && !document.querySelector("dialog[open]")) foldAll();
+      return;
+    }
     const target = event.target;
     if ((target instanceof Element && target.closest("input, textarea, select, [contenteditable]")) || event.altKey)
       return;
@@ -3168,6 +3212,15 @@ export const App = () => {
         </button>
         <button
           type="button"
+          className="foldall"
+          aria-pressed={allFolded}
+          title="Hide or show the side panels and the timeline (Ctrl+\)"
+          onClick={foldAll}
+        >
+          {allFolded ? "Show panels" : "Big preview"}
+        </button>
+        <button
+          type="button"
           className="main"
           disabled={!songs.length || !scene || Boolean(adding)}
           onClick={() => {
@@ -3180,6 +3233,10 @@ export const App = () => {
       </header>
 
       <main
+        className={(["left", "right", "bottom"] as const)
+          .filter((side) => folded[side])
+          .map((side) => `no-${side}`)
+          .join(" ")}
         style={
           {
             "--left": widths.left ? `${widths.left}px` : undefined,
@@ -3987,6 +4044,9 @@ export const App = () => {
               }}
             />
             {!ready && <p className="loading">Loading the demo…</p>}
+            <Fold side="left" folded={folded.left} onToggle={() => fold("left")} />
+            <Fold side="right" folded={folded.right} onToggle={() => fold("right")} />
+            <Fold side="bottom" folded={folded.bottom} onToggle={() => fold("bottom")} />
           </div>
           <div className="transport" style={widths.bottom ? { height: widths.bottom } : undefined}>
             <div

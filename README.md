@@ -40,6 +40,7 @@ allow video export on secure sites. On Vercel or Netlify the build command is
   with your own text; JPG, PNG or WebP at 0.5x to 4x (3x is 3840 × 2160 for YouTube)
 - Layers you add have Transform (scale, position, rotate, align) and blend modes
 - Full screen preview and a Details window
+- Hide the side panels and the timeline for a bigger preview: tabs at the edges, or Ctrl+\ for all
 - Glass, solid or no list background; bars, wave or dots; any colour; two Khmer fonts
 - A 12-second test clip before a long export
 - YouTube chapters to copy after a full export, and tags within YouTube's 500 characters
