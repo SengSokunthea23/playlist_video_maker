@@ -9,6 +9,7 @@ import {
   progressGradient,
 } from "./video/templates/GlassList";
 import { BANDS, FPS, analyse, clock } from "./video/audio";
+import { CAMERA, OWN_TINT } from "./video/motion";
 import { PanelNav, showPart } from "./components/PanelNav";
 import { ExportDialog, type ExportPhase } from "./components/ExportDialog";
 import { ShortPanel } from "./components/ShortPanel";
@@ -59,6 +60,7 @@ import type {
   Gradient,
   Look,
   Motion,
+  Camera,
   MotionStyle,
   PhotoFrame,
   Settings,
@@ -219,6 +221,126 @@ const MOTION_STYLES: [MotionStyle, string, React.ReactNode][] = [
       strokeLinecap="round"
     />,
   ],
+  [
+    "petals",
+    "Petals",
+    <>
+      <path d="M9 17C3 13 4 6 7 3.5l2 2 2-2C14 6 15 13 9 17z" />
+      <path d="M18 21c-4-2.5-3.5-7-1.5-8.500l1.5 1.2 1.5-1.200c2 1.5 2.5 6-1.5 8.500z" opacity=".6" />
+    </>,
+  ],
+  [
+    "hearts",
+    "Hearts",
+    <>
+      <path d="M10 17C1 11 3 4 7 4c2 0 3 1.5 3 2.500C10 5.5 11 4 13 4c4 0 6 7-3 13z" />
+      <path
+        d="M18.5 21c-4.5-3-3.5-6.5-1.5-6.5 1 0 1.5.7 1.5 1.2 0-.5.5-1.2 1.5-1.2 2 0 3 3.5-1.5 6.500z"
+        opacity=".6"
+      />
+    </>,
+  ],
+  [
+    "leaves",
+    "Leaves",
+    <>
+      <path d="M4 20C3 10 9 4 20 4c0 10-5 16-13 14z" opacity=".85" />
+      <path d="M4 21C7 15 11 11 16 8" fill="none" stroke="#0008" strokeWidth="1.4" strokeLinecap="round" />
+    </>,
+  ],
+  [
+    "embers",
+    "Embers",
+    <>
+      <circle cx="7" cy="19" r="2.4" />
+      <circle cx="14" cy="16" r="1.9" />
+      <circle cx="10" cy="11" r="1.4" opacity=".8" />
+      <circle cx="18" cy="9" r="1.2" opacity=".7" />
+      <circle cx="13" cy="5" r="1" opacity=".5" />
+    </>,
+  ],
+  [
+    "bubbles",
+    "Bubbles",
+    <>
+      <circle cx="9" cy="14" r="6" fill="none" stroke="currentColor" strokeWidth="1.5" />
+      <circle cx="18" cy="7" r="3.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
+      <path d="M5.8 13a3.5 3.5 0 0 1 2-2.6" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+    </>,
+  ],
+  [
+    "notes",
+    "Notes",
+    <>
+      <circle cx="7" cy="18" r="2.8" />
+      <circle cx="17" cy="16" r="2.8" />
+      <path d="M9 18V6l10-2v12" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+    </>,
+  ],
+];
+
+/** The styles drawn as a thing, not as a light. */
+const SHAPED = new Set<MotionStyle>(["petals", "hearts", "leaves", "embers", "bubbles", "notes"]);
+/** Motion set up with one click: the floating lights and how the background moves. */
+const MOODS: { name: string; dust: boolean; motion?: Partial<Motion>; camera?: Partial<Camera> }[] = [
+  { name: "None", dust: false },
+  { name: "Calm", dust: true, motion: { style: "bokeh", colour: "own", direction: "up" }, camera: { move: "float" } },
+  {
+    name: "Love",
+    dust: true,
+    motion: { style: "hearts", colour: "own", direction: "up", beat: 0.4 },
+    camera: { move: "zoom" },
+  },
+  {
+    name: "Sakura",
+    dust: true,
+    motion: { style: "petals", colour: "own", direction: "down", wind: 0.4 },
+    camera: { move: "side" },
+  },
+  {
+    name: "Rainy",
+    dust: true,
+    motion: { style: "rain", colour: "own", direction: "down", amount: 1.4 },
+    camera: { move: "zoom", speed: 0.7 },
+  },
+  {
+    name: "Winter",
+    dust: true,
+    motion: { style: "snow", colour: "own", direction: "down", wind: 0.2 },
+    camera: { move: "float" },
+  },
+  {
+    name: "Autumn",
+    dust: true,
+    motion: { style: "leaves", colour: "own", direction: "down", wind: -0.4 },
+    camera: { move: "side" },
+  },
+  {
+    name: "Night",
+    dust: true,
+    motion: { style: "fireflies", colour: "own", direction: "up" },
+    camera: { move: "zoom", speed: 0.7 },
+  },
+  {
+    name: "Fire",
+    dust: true,
+    motion: { style: "embers", colour: "own", direction: "up", beat: 0.8 },
+    camera: { move: "beat" },
+  },
+  {
+    name: "Party",
+    dust: true,
+    motion: { style: "notes", colour: "theme", direction: "up", beat: 1 },
+    camera: { move: "beat", power: 1.4 },
+  },
+];
+const CAMERA_MOVES: [Camera["move"], string][] = [
+  ["none", "Still"],
+  ["zoom", "Slow zoom in and out"],
+  ["side", "Side to side"],
+  ["rise", "Up and down"],
+  ["float", "Floating"],
+  ["beat", "Jump on the bass"],
 ];
 
 /** The effects each Play Card layer can have. */
@@ -1713,7 +1835,7 @@ export const App = () => {
       patchSong(s.id, { look: rest });
     }
   };
-  const LIGHT_KEYS: (keyof Look)[] = ["dust", "motion"];
+  const LIGHT_KEYS: (keyof Look)[] = ["dust", "motion", "camera"];
   const lightOwners = scope === "song" ? [] : ownedBy(LIGHT_KEYS);
   /** The Audio tab changes the song picked on the timeline, or else the one playing now. */
   const audioSong = pickedSong ?? songs[current] ?? null;
@@ -1729,6 +1851,21 @@ export const App = () => {
   const rowPic = (ownSong && songBands[ownSong.id]) || band;
   const vmotion: Motion = { ...MOTION, ...vlook.motion };
   const editMotion = (change: Partial<Motion>) => editLook({ motion: { ...vlook.motion, ...change } });
+  const vcamera: Camera = { ...CAMERA, ...vlook.camera };
+  const editCamera = (change: Partial<Camera>) => editLook({ camera: { ...vlook.camera, ...change } });
+  // These move their background themselves.
+  const cameraFits =
+    !isCardRow(vlook) &&
+    !["phonk", "beast"].includes(vlook.design ?? "") &&
+    !(vlook.design === "play" && portrait && vlook.tall === "card");
+  const sameParts = (a: object = {}, b: object = {}) => {
+    const [x, y] = [a, b].map((part) => JSON.stringify(Object.entries(part).sort()));
+    return x === y;
+  };
+  const inMood = (mood: (typeof MOODS)[number]) =>
+    vlook.dust === mood.dust &&
+    (!mood.dust || sameParts(vlook.motion, mood.motion)) &&
+    (!cameraFits || (vcamera.move === "none" ? !mood.camera : sameParts(vlook.camera, mood.camera)));
   const vwords: Words = { ...words, ...ownSong?.words };
   const vframe: PhotoFrame = ownSong?.frame ?? designFrame;
   /** The picture whose cut-out the Figure settings are about: this song's own, or the template's own. */
@@ -5629,6 +5766,64 @@ export const App = () => {
                 )}
                 {show(null) && (
                   <Group title="Motion">
+                    <div className="moods" role="group" aria-label="Moods: motion with one click">
+                      {MOODS.map((mood) => (
+                        <button
+                          key={mood.name}
+                          type="button"
+                          aria-pressed={inMood(mood)}
+                          onClick={() =>
+                            editLook({
+                              dust: mood.dust,
+                              ...(mood.motion ? { motion: mood.motion } : {}),
+                              ...(cameraFits ? { camera: mood.camera ?? { move: "none" } } : {}),
+                            })
+                          }
+                        >
+                          {mood.name}
+                        </button>
+                      ))}
+                    </div>
+                    {cameraFits && (
+                      <>
+                        <label className="field" htmlFor="camera-move">
+                          <span>Background moves</span>
+                          <select
+                            id="camera-move"
+                            value={vcamera.move}
+                            onChange={(event) => editCamera({ move: event.target.value as Camera["move"] })}
+                          >
+                            {CAMERA_MOVES.map(([id, name]) => (
+                              <option key={id} value={id}>
+                                {name}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        {vcamera.move !== "none" && (
+                          <Slider
+                            id="camera-power"
+                            label="Strength"
+                            min={0.2}
+                            max={2}
+                            value={vcamera.power}
+                            text={`${vcamera.power.toFixed(1)}×`}
+                            onChange={(power) => editCamera({ power })}
+                          />
+                        )}
+                        {vcamera.move !== "none" && vcamera.move !== "beat" && (
+                          <Slider
+                            id="camera-speed"
+                            label="Speed"
+                            min={0.2}
+                            max={3}
+                            value={vcamera.speed}
+                            text={`${vcamera.speed.toFixed(1)}×`}
+                            onChange={(speed) => editCamera({ speed })}
+                          />
+                        )}
+                      </>
+                    )}
                     {isCardRow(vlook) && (
                       <Options
                         name="lights"
@@ -5656,8 +5851,8 @@ export const App = () => {
                       <div className="ownnote" role="note">
                         <p>
                           {lightOwners.length === 1
-                            ? `“${lightOwners[0].title}” keeps its own floating lights`
-                            : `${lightOwners.length} songs keep their own floating lights`}
+                            ? `“${lightOwners[0].title}” keeps its own motion`
+                            : `${lightOwners.length} songs keep their own motion`}
                           , set with This song, so this does not change {lightOwners.length === 1 ? "it" : "them"}.
                         </p>
                         <button type="button" onClick={() => followAll(LIGHT_KEYS)}>
@@ -5667,7 +5862,7 @@ export const App = () => {
                     )}
                     {vlook.dust && (
                       <>
-                        <fieldset className="motion-styles">
+                        <fieldset className="motion-styles four">
                           <legend>Style</legend>
                           <div>
                             {MOTION_STYLES.map(([id, name, icon]) => (
@@ -5676,7 +5871,14 @@ export const App = () => {
                                   type="radio"
                                   name="motion-style"
                                   checked={vmotion.style === id}
-                                  onChange={() => editMotion({ style: id, direction: MOTION_DIRECTION[id] })}
+                                  onChange={() =>
+                                    editMotion({
+                                      style: id,
+                                      direction: MOTION_DIRECTION[id],
+                                      // White hearts or leaves are seldom meant: a style with a shape starts in its own colour.
+                                      ...(vmotion.colour === "white" && SHAPED.has(id) ? { colour: "own" } : {}),
+                                    })
+                                  }
                                 />
                                 <svg viewBox="0 0 24 24" aria-hidden="true">
                                   {icon}
@@ -5694,9 +5896,35 @@ export const App = () => {
                             ["white", "White"],
                             ["theme", "Theme"],
                             ["warm", "Warm"],
+                            ["own", "Auto"],
+                            ["custom", "Pick"],
                           ]}
-                          onChange={(colour) => editMotion({ colour })}
+                          onChange={(colour) =>
+                            editMotion({
+                              colour,
+                              // A colour of your own starts from the style's.
+                              ...(colour === "custom" && !vmotion.tint
+                                ? { tint: vmotion.style === "notes" ? themeOf(vlook).glow : OWN_TINT[vmotion.style] }
+                                : {}),
+                            })
+                          }
                         />
+                        {vmotion.colour === "custom" && (
+                          <div className="colourcode">
+                            <input
+                              type="color"
+                              aria-label="Colour of the floating lights"
+                              value={vmotion.tint ?? "#ffffff"}
+                              onChange={(event) => editMotion({ tint: event.target.value })}
+                            />
+                            <HexInput
+                              id="motion-tint"
+                              label="Colour code of the floating lights"
+                              value={vmotion.tint ?? "#ffffff"}
+                              onChange={(tint) => editMotion({ tint })}
+                            />
+                          </div>
+                        )}
                         <Options
                           name="motion-direction"
                           label="Direction"
@@ -5734,15 +5962,39 @@ export const App = () => {
                           text={`${vmotion.speed.toFixed(1)}×`}
                           onChange={(speed) => editMotion({ speed })}
                         />
+                        <Slider
+                          id="motion-wind"
+                          label="Wind"
+                          min={-1}
+                          max={1}
+                          value={vmotion.wind ?? 0}
+                          text={
+                            Math.abs(vmotion.wind ?? 0) < 0.05
+                              ? "None"
+                              : `${vmotion.wind! < 0 ? "←" : "→"} ${Math.round(Math.abs(vmotion.wind!) * 100)}%`
+                          }
+                          onChange={(wind) => editMotion({ wind: Math.abs(wind) < 0.05 ? 0 : wind })}
+                        />
+                        <Slider
+                          id="motion-beat"
+                          label="On bass"
+                          value={vmotion.beat ?? 0}
+                          onChange={(beat) => editMotion({ beat })}
+                        />
                         <button
                           type="button"
                           onClick={() =>
                             editLook({
-                              motion: { style: vmotion.style, colour: vmotion.colour, direction: vmotion.direction },
+                              motion: {
+                                style: vmotion.style,
+                                colour: vmotion.colour,
+                                direction: vmotion.direction,
+                                ...(vmotion.tint ? { tint: vmotion.tint } : {}),
+                              },
                             })
                           }
                         >
-                          Reset amount, size and speed
+                          Reset the sliders
                         </button>
                         <div className="subhead">
                           <span>Mask</span>

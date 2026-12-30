@@ -49,6 +49,12 @@ export const MOTION_DIRECTION: Record<MotionStyle, Motion["direction"]> = {
   stars: "up",
   fireflies: "up",
   rain: "down",
+  petals: "down",
+  hearts: "up",
+  leaves: "down",
+  embers: "up",
+  bubbles: "up",
+  notes: "up",
 };
 
 export const themeOf = (look: Look): Theme =>

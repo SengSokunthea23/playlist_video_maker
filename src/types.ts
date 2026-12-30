@@ -61,6 +61,8 @@ export type Look = {
   dust: boolean;
   /** How the floating lights look and move. Without it: MOTION. */
   motion?: Partial<Motion>;
+  /** How the background moves. Without it: it stays still. */
+  camera?: Partial<Camera>;
   dim: number;
   /** Which layout draws the video. Without it: the classic one. */
   design?: "classic" | "card" | "poster" | "cover" | "sthea" | "play" | "focus" | "glass" | "phonk" | "beast";
@@ -346,7 +348,19 @@ export type Gradient = {
 };
 
 /** Floating lights, as a style and a few settings. */
-export type MotionStyle = "dust" | "bokeh" | "snow" | "stars" | "fireflies" | "rain";
+export type MotionStyle =
+  | "dust"
+  | "bokeh"
+  | "snow"
+  | "stars"
+  | "fireflies"
+  | "rain"
+  | "petals"
+  | "hearts"
+  | "leaves"
+  | "embers"
+  | "bubbles"
+  | "notes";
 export type Motion = {
   style: MotionStyle;
   /** How many, 0.2–2 × the usual. */
@@ -355,8 +369,23 @@ export type Motion = {
   size: number;
   /** How fast, 0.2–3 ×. */
   speed: number;
-  colour: "white" | "theme" | "warm";
+  /** "own": the style's own colour, pink for petals; "custom": `tint`. */
+  colour: "white" | "theme" | "warm" | "own" | "custom";
+  /** #rrggbb, for the colour "custom". */
+  tint?: string;
   direction: "up" | "down";
+  /** Blown to the left (−1) or to the right (1). Without it: straight. */
+  wind?: number;
+  /** How much they grow and shine on the bass, 0–1. Without it: not at all. */
+  beat?: number;
+};
+/** The background moving slowly, or jumping a little on the bass. */
+export type Camera = {
+  move: "none" | "zoom" | "side" | "rise" | "float" | "beat";
+  /** How far, 0.2–2 × the usual. */
+  power: number;
+  /** How fast, 0.2–3 ×. */
+  speed: number;
 };
 /**
  * A mask for the floating lights, as in a design tool: a shape you drew, by its id. The lights show

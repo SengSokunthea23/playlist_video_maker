@@ -6084,3 +6084,44 @@ dialog.uploaddialog {
   background: #0d99ff33;
   color: #7cc7ff;
 }
+
+/* Motion: moods, one click each */
+.moods {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 4px;
+}
+.moods button {
+  min-height: 28px;
+  padding: 0 2px;
+  border-radius: 6px;
+  background: var(--ground);
+  color: var(--quiet);
+  font-size: 11px;
+}
+.moods button:hover:not(:disabled) {
+  background: var(--hover);
+  color: var(--ink);
+}
+.moods button[aria-pressed="true"] {
+  background: #0d99ff1f;
+  box-shadow: inset 0 0 0 1px var(--light);
+  color: var(--ink);
+}
+.motion-styles.four > div {
+  grid-template-columns: repeat(4, 1fr);
+}
+.colourcode {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+}
+.colourcode input[type="color"] {
+  width: 40px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+}

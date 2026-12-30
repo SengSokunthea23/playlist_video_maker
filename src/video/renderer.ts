@@ -1,6 +1,7 @@
 import { DESIGN_SCALE, drawElements, elementsMotion, fillShape } from "./elements";
 import { drawGlow } from "./glow";
 import { type Clip, clipFor } from "./clips";
+import { OWN_TINT, type Shape, applyCamera, beatAt, shapePicture } from "./motion";
 import { BANDS, FPS, clock } from "./audio";
 import { MOTION, type Theme, isCardRow, themeOf, elementsOf } from "./themes";
 import type { Look, Settings, Song } from "../types";
@@ -229,6 +230,15 @@ export class Renderer {
     const total = songs.reduce((sum, s) => sum + s.frames, 0) / FPS;
     const clip = clipFor(settings.look, t, total);
     const whole_ = { x: 0, y: 0, w, h };
+    const { look } = settings;
+    const beat = look.camera?.move === "beat" || look.motion?.beat ? beatAt(songs[index], frame - from) : 0;
+    // The camera moves the background alone; a still picture has it as it is.
+    const camera = (rect: typeof whole_) => !whole.still && applyCamera(ctx, look.camera, rect, t, beat);
+    const moved: Clip = (c, layer, rect, draw) =>
+      clip(c, layer, rect, () => {
+        if (layer === "photo") camera(rect);
+        draw();
+      });
     const flow = {
       scene,
       shared: whole.settings,
@@ -249,6 +259,7 @@ export class Renderer {
     } else if (play || playTall) {
       ctx.setTransform(this.scale, 0, 0, this.scale, 0, 0);
       const soft = play ? this.playBack(scene, w, h, index) : this.photoLayer(scene, w, h, index).soft;
+      camera(whole_);
       if (play) drawPlayBackground(ctx, soft);
       else if (album) drawAlbumBackground(ctx, soft);
       else drawPlayTallBackground(ctx, soft);
@@ -260,14 +271,16 @@ export class Renderer {
       drawBeastBackground(ctx, scene, index, frame - from, clip);
     } else if (focus) {
       ctx.setTransform(this.scale, 0, 0, this.scale, 0, 0);
-      drawFocusBackground(ctx, scene, index, clip);
+      drawFocusBackground(ctx, scene, index, moved);
     } else if (glassy) {
       ctx.setTransform(this.scale, 0, 0, this.scale, 0, 0);
-      drawGlassBackground(ctx, scene, index, clip);
+      drawGlassBackground(ctx, scene, index, moved);
     } else if (card) {
       ctx.setTransform(this.scale, 0, 0, this.scale, 0, 0);
+      camera(whole_);
       drawCardBackground(ctx, this.photoLayer(scene, w, h, index).soft, w, h);
     } else {
+      camera({ x: 0, y: 0, w: width, h: height });
       ctx.drawImage(this.photoLayer(scene, w, h, index).image, 0, 0);
     }
     ctx.setTransform(this.scale, 0, 0, this.scale, 0, 0);
@@ -278,7 +291,7 @@ export class Renderer {
       ctx.drawImage(behind, 0, 0);
       ctx.setTransform(this.scale, 0, 0, this.scale, 0, 0);
     }
-    if (settings.look.dust) this.maskedDust(ctx, settings, w, h, t, theme);
+    if (settings.look.dust) this.maskedDust(ctx, settings, w, h, t, theme, beat);
 
     // Beast moves all of it with the music, so nothing of it is kept in the overlay.
     if (beast) {
@@ -462,7 +475,7 @@ export class Renderer {
       clip(ctx, "list", { x: place.x, y: place.panelY, w: PANEL_W, h: place.panelH }, () => {
         box(ctx, place.x, place.panelY, PANEL_W, place.panelH, 30);
         ctx.clip();
-        this.dust(ctx, w, h, t, 0.4, settings.look, theme, true);
+        this.dust(ctx, w, h, t, 0.4, settings.look, theme, beat, true);
       });
     }
     if (songs.length) {
@@ -866,10 +879,24 @@ export class Renderer {
     ctx.globalAlpha = 1;
   }
 
+  private shapes = new Map<string, HTMLCanvasElement>();
+  private shapeOf(shape: Shape, colour: string) {
+    const key = `${shape} ${colour}`;
+    let image = this.shapes.get(key);
+    if (!image) {
+      // A colour being picked passes through many others.
+      if (this.shapes.size > 24) this.shapes.clear();
+      image = shapePicture(shape, colour);
+      this.shapes.set(key, image);
+    }
+    return image;
+  }
+
   /** A soft round light in one colour, drawn once and reused. */
   private spriteOf(colour: string) {
     let sprite = this.sprites.get(colour);
     if (sprite) return sprite;
+    if (this.sprites.size > 24) this.sprites.clear();
     sprite = canvas(96, 96);
     const s = sprite.getContext("2d")!;
     const n = parseInt(colour.slice(1, 7), 16);
@@ -893,11 +920,11 @@ export class Renderer {
    * The floating lights, kept inside or outside the shape chosen as their mask, if there is one:
    * drawn on a canvas of their own, then cut by the shape with an edge as soft as the mask says.
    */
-  private maskedDust(ctx: Ctx, settings: Settings, w: number, h: number, t: number, theme: Theme) {
+  private maskedDust(ctx: Ctx, settings: Settings, w: number, h: number, t: number, theme: Theme, beat: number) {
     const mask = settings.look.motionMask;
     const shape = mask && elementsOf(settings.look).find((e) => e.id === mask.id && e.layout === settings.layout);
     if (!mask || !shape) {
-      this.dust(ctx, w, h, t, 1, settings.look, theme);
+      this.dust(ctx, w, h, t, 1, settings.look, theme, beat);
       return;
     }
     const off = (this.dustCanvas ??= document.createElement("canvas"));
@@ -909,7 +936,7 @@ export class Renderer {
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.clearRect(0, 0, off.width, off.height);
     g.setTransform(this.scale, 0, 0, this.scale, 0, 0);
-    this.dust(g, w, h, t, 1, settings.look, theme);
+    this.dust(g, w, h, t, 1, settings.look, theme, beat);
     g.globalAlpha = 1;
     g.globalCompositeOperation = mask.mode === "inside" ? "destination-in" : "destination-out";
     g.filter = mask.soft > 0 ? `blur(${mask.soft * DESIGN_SCALE * this.scale}px)` : "none";
@@ -931,10 +958,24 @@ export class Renderer {
     strength: number,
     look: Look,
     theme: Theme,
+    beat: number,
     lightsOnly = false,
   ) {
     const m = { ...MOTION, ...look.motion };
-    const tint = m.colour === "theme" ? theme.glow : m.colour === "warm" ? "#ffd08a" : "#cddeee";
+    const tint =
+      m.colour === "theme" || (m.colour === "own" && m.style === "notes")
+        ? theme.glow
+        : m.colour === "warm"
+          ? "#ffd08a"
+          : m.colour === "custom"
+            ? (m.tint ?? "#ffffff")
+            : m.colour === "own" && m.style !== "notes"
+              ? OWN_TINT[m.style]
+              : "#cddeee";
+    // On the bass they grow and shine.
+    const kick = (m.beat ?? 0) * beat;
+    const grow = 1 + kick * 0.7;
+    const shineUp = 1 + kick * 1.1;
     const sprite = this.spriteOf(tint);
     const many = (base: number) => Math.max(1, Math.round(base * m.amount * (lightsOnly ? 0.3 : 1)));
     const up = m.direction === "up";
@@ -944,9 +985,28 @@ export class Renderer {
       const gone = (rnd(i, 3) * span + t * speed * m.speed) % span;
       return up ? h + room - gone : gone - room;
     };
+    /** Across the frame, blown by the wind: out on one side, in again on the other. */
+    const wind = m.wind ?? 0;
+    const across = (i: number, x: number, room = 60) => {
+      if (!wind) return x;
+      const span = w + room * 2;
+      const at = (x + room + t * wind * m.speed * (70 + rnd(i, 8) * 90)) % span;
+      return (at < 0 ? at + span : at) - room;
+    };
     const light = (x: number, y: number, r: number, alpha: number) => {
-      ctx.globalAlpha = clamp(alpha * strength);
-      ctx.drawImage(sprite, x - r, y - r, r * 2, r * 2);
+      ctx.globalAlpha = clamp(alpha * strength * shineUp);
+      const size = r * grow;
+      ctx.drawImage(sprite, x - size, y - size, size * 2, size * 2);
+    };
+    /** A petal, a heart, a note…, turned by `turn`; `flat` under 1 shows it from its side. */
+    const piece = (shape: Shape, x: number, y: number, r: number, alpha: number, turn: number, flat = 1) => {
+      ctx.save();
+      ctx.globalAlpha = clamp(alpha * strength * shineUp);
+      ctx.translate(x, y);
+      ctx.rotate(turn);
+      ctx.scale(grow * flat, grow);
+      ctx.drawImage(this.shapeOf(shape, tint), -r, -r, r * 2, r * 2);
+      ctx.restore();
     };
 
     switch (m.style) {
@@ -955,7 +1015,7 @@ export class Renderer {
           const big = i < many(16);
           const r = (big ? 16 + rnd(i, 1) * 16 : 2 + rnd(i, 1) * 2.2) * m.size;
           const y = along(i, big ? 26 + rnd(i, 2) * 22 : 45 + rnd(i, 2) * 45, 60);
-          const x = rnd(i, 4) * w + Math.sin(t * 0.5 + i) * (big ? 16 : 8);
+          const x = across(i, rnd(i, 4) * w + Math.sin(t * 0.5 + i) * (big ? 16 : 8));
           const twinkle = 0.75 + 0.25 * Math.sin(t * (0.8 + rnd(i, 5)) + i * 2);
           light(x, y, r, (big ? 0.09 + rnd(i, 6) * 0.12 : 0.25 + rnd(i, 6) * 0.35) * twinkle);
         }
@@ -965,7 +1025,7 @@ export class Renderer {
         for (let i = 0; i < many(20); i++) {
           const r = (34 + rnd(i, 1) * 70) * m.size;
           const y = along(i, 8 + rnd(i, 2) * 14, r);
-          const x = rnd(i, 4) * w + Math.sin(t * 0.25 + i) * 30;
+          const x = across(i, rnd(i, 4) * w + Math.sin(t * 0.25 + i) * 30, r);
           const breathe = 0.7 + 0.3 * Math.sin(t * (0.4 + rnd(i, 5) * 0.6) * m.speed + i);
           light(x, y, r, (0.07 + rnd(i, 6) * 0.13) * breathe);
           if (rnd(i, 7) > 0.6) light(x, y, r * 0.55, 0.06 * breathe);
@@ -975,7 +1035,8 @@ export class Renderer {
         for (let i = 0; i < many(90); i++) {
           const r = (1.6 + rnd(i, 1) ** 2 * 4.5) * m.size;
           const y = along(i, 35 + rnd(i, 2) * 55 + r * 6, 20);
-          const x = rnd(i, 4) * w + Math.sin(t * (0.6 + rnd(i, 5)) + i) * 24 + Math.sin(t * 0.21 + i * 2) * 12;
+          const sway = Math.sin(t * (0.6 + rnd(i, 5)) + i) * 24 + Math.sin(t * 0.21 + i * 2) * 12;
+          const x = across(i, rnd(i, 4) * w + sway);
           light(x, y, r * 1.6, 0.45 + rnd(i, 6) * 0.45);
         }
         break;
@@ -985,7 +1046,7 @@ export class Renderer {
         ctx.lineCap = "round";
         for (let i = 0; i < many(70); i++) {
           const r = (1.2 + rnd(i, 1) ** 3 * 3) * m.size;
-          const x = rnd(i, 4) * w;
+          const x = across(i, rnd(i, 4) * w);
           const y = along(i, 3, 10);
           const shine = ((Math.sin(t * (0.6 + rnd(i, 5) * 1.6) * m.speed + i * 3) + 1) / 2) ** 2;
           light(x, y, r * 2.4, 0.25 + shine * 0.75);
@@ -1007,7 +1068,7 @@ export class Renderer {
         for (let i = 0; i < many(26); i++) {
           const r = (4 + rnd(i, 1) * 4) * m.size;
           const wander = t * 0.35 * m.speed * (0.6 + rnd(i, 2));
-          const x = rnd(i, 4) * w + Math.sin(wander + i) * 70 + Math.sin(wander * 2.3 + i * 5) * 20;
+          const x = across(i, rnd(i, 4) * w + Math.sin(wander + i) * 70 + Math.sin(wander * 2.3 + i * 5) * 20);
           const y = along(i, 10 + rnd(i, 6) * 8, 80) + Math.cos(wander * 1.3 + i) * 50;
           const pulse = 0.25 + 0.75 * ((Math.sin(t * (1.4 + rnd(i, 5)) * m.speed + i * 1.7) + 1) / 2) ** 2;
           light(x, y, r * 4, 0.3 * pulse);
@@ -1021,13 +1082,72 @@ export class Renderer {
         for (let i = 0; i < many(80); i++) {
           const long = (40 + rnd(i, 1) * 70) * m.size;
           const y = along(i, 900 + rnd(i, 2) * 600, long);
-          const x = rnd(i, 4) * (w + 200) - 100 + (y / h) * 120;
-          ctx.globalAlpha = clamp((0.12 + rnd(i, 6) * 0.25) * strength);
+          const x = across(i, rnd(i, 4) * (w + 200) - 100 + (y / h) * 120, 100);
+          ctx.globalAlpha = clamp((0.12 + rnd(i, 6) * 0.25) * strength * shineUp);
           ctx.lineWidth = (1 + rnd(i, 5)) * m.size;
           ctx.beginPath();
           ctx.moveTo(x, y);
           ctx.lineTo(x - long * 0.22, y + (up ? long : -long));
           ctx.stroke();
+        }
+        break;
+      case "petals":
+        for (let i = 0; i < many(36); i++) {
+          const r = (9 + rnd(i, 1) ** 2 * 17) * m.size;
+          const y = along(i, 38 + rnd(i, 2) * 40 + r, 40);
+          const x = across(i, rnd(i, 4) * w + Math.sin(t * (0.5 + rnd(i, 5) * 0.6) + i) * 55);
+          const turn = i + t * (rnd(i, 7) - 0.5) * 1.6 + Math.sin(t * 0.8 + i) * 0.6;
+          const flat = 0.35 + 0.65 * Math.abs(Math.cos(t * (0.5 + rnd(i, 9)) * m.speed + i));
+          piece("petal", x, y, r, 0.5 + rnd(i, 6) * 0.45, turn, flat);
+        }
+        break;
+      case "hearts":
+        for (let i = 0; i < many(24); i++) {
+          const r = (9 + rnd(i, 1) ** 2 * 24) * m.size;
+          const y = along(i, 30 + rnd(i, 2) * 45, 60);
+          const x = across(i, rnd(i, 4) * w + Math.sin(t * (0.5 + rnd(i, 5) * 0.5) + i) * 26);
+          const pulse = 1 + 0.08 * Math.sin(t * (2 + rnd(i, 7)) * m.speed + i);
+          piece("heart", x, y, r * pulse, 0.3 + rnd(i, 6) * 0.5, Math.sin(t * 0.7 + i * 2) * 0.3);
+        }
+        break;
+      case "leaves":
+        for (let i = 0; i < many(24); i++) {
+          const r = (13 + rnd(i, 1) * 17) * m.size;
+          const y = along(i, 45 + rnd(i, 2) * 45, 60);
+          const x = across(i, rnd(i, 4) * w + Math.sin(t * (0.6 + rnd(i, 5) * 0.5) + i) * 80);
+          const turn = i * 2 + Math.sin(t * (0.6 + rnd(i, 5) * 0.5) + i + 1.2) * 1.1;
+          const flat = 0.3 + 0.7 * Math.abs(Math.cos(t * (0.4 + rnd(i, 9) * 0.8) * m.speed + i));
+          piece("leaf", x, y, r, 0.6 + rnd(i, 6) * 0.35, turn, flat);
+        }
+        break;
+      case "embers":
+        // Sparks rising from a fire: bright when they start, gone before the end of their way.
+        for (let i = 0; i < many(64); i++) {
+          const r = (1.4 + rnd(i, 1) ** 2 * 3.4) * m.size;
+          const y = along(i, 70 + rnd(i, 2) * 110, 20);
+          const x = across(i, rnd(i, 4) * w + Math.sin(t * (1 + rnd(i, 5) * 1.5) + i) * 30);
+          const way = clamp(up ? 1 - y / h : y / h);
+          const flicker = 0.65 + 0.35 * Math.sin(t * (6 + rnd(i, 7) * 7) + i * 3);
+          const glow = (1 - way) ** 0.8 * flicker;
+          light(x, y, r * 4.5, 0.32 * glow);
+          light(x, y, r * 1.4, glow);
+        }
+        break;
+      case "bubbles":
+        for (let i = 0; i < many(26); i++) {
+          const r = (9 + rnd(i, 1) ** 2 * 40) * m.size;
+          const y = along(i, 28 + rnd(i, 2) * 40, 70);
+          const x = across(i, rnd(i, 4) * w + Math.sin(t * (0.7 + rnd(i, 5) * 0.8) + i) * 18);
+          piece("bubble", x, y, r, 0.3 + rnd(i, 6) * 0.4, 0);
+        }
+        break;
+      case "notes":
+        for (let i = 0; i < many(20); i++) {
+          const r = (14 + rnd(i, 1) * 20) * m.size;
+          const y = along(i, 34 + rnd(i, 2) * 40, 60);
+          const x = across(i, rnd(i, 4) * w + Math.sin(t * (0.6 + rnd(i, 5) * 0.5) + i) * 34);
+          const turn = Math.sin(t * (0.9 + rnd(i, 7) * 0.6) + i) * 0.28;
+          piece(rnd(i, 9) > 0.5 ? "notes" : "note", x, y, r, 0.35 + rnd(i, 6) * 0.45, turn);
         }
         break;
     }
