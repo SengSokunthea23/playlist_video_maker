@@ -124,6 +124,21 @@ export class Renderer {
       (e) => e.behind && e.layout === settings.layout && e.id !== settings.look.motionMask?.id,
     );
     if (!elements.length) return null;
+    // A blend mode mixes with the background itself, so these are drawn straight onto it.
+    if (elements.some((e) => e.blend)) {
+      drawElements(
+        this.canvas.getContext("2d", { alpha: false })!,
+        elements,
+        settings.layout,
+        scene.pictures,
+        this.scale,
+        family(settings.look.khmerFont),
+        true,
+        t,
+        total,
+      );
+      return null;
+    }
     // Drawn again only while a clip moves one of them.
     const moving = elementsMotion(elements, t, total);
     const key = [elements, scene.pictures, width, height, settings.look.khmerFont, this.scale, moving];

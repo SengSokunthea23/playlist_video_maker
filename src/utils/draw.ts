@@ -75,9 +75,12 @@ export const box = (ctx: Ctx, x: number, y: number, w: number, h: number, r: num
   ctx.roundRect(x, y, w, h, r);
 };
 
-/** A title whole: Focus List keeps its amber part apart, in `accent`. */
-export const fullTitle = (words: { title: string; accent?: string }) =>
-  [words.title, words.accent].filter((part) => part?.trim()).join(" ");
+/**
+ * A title whole, as the template shows it. Only Focus List has an amber part, kept apart in
+ * `accent`; in another template an `accent` is left over from Focus List and is not shown.
+ */
+export const fullTitle = (words: { title: string; accent?: string }, design: string | undefined) =>
+  [words.title, design === "focus" ? words.accent : ""].filter((part) => part?.trim()).join(" ");
 
 /** Text in a letter case: as typed, UPPER, lower, or the first letter of each word capitalized. Khmer has no case. */
 export const cased = (text: string, c?: "none" | "upper" | "lower" | "title") =>

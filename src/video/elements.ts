@@ -144,6 +144,7 @@ export const drawElements = (
       continue;
     }
     ctx.globalAlpha = Math.min(1, Math.max(0, e.opacity));
+    ctx.globalCompositeOperation = e.blend ?? "source-over";
     applyMotion(ctx, m, e);
     ctx.translate(e.x + e.w / 2, e.y + e.h / 2);
     ctx.rotate((e.rotation * Math.PI) / 180);

@@ -32,6 +32,9 @@ export const GLASS_STACK = { pad: 22, gap: 10 };
 export const GLASS_COLORS: Required<GlassColors> = {
   panel: "#0a3c32",
   panelOpacity: 0,
+  edge: "#ffffff",
+  edgeOpacity: 1,
+  edgeWidth: 2,
   card: "#083a30",
   cardOpacity: 0.32,
   playing: "#ffffff",
@@ -297,7 +300,41 @@ const photoLayer = (photo: Pic, frame: PhotoFrame, dim: number, k: number, look:
   return cachedPhoto;
 };
 
-/** The glass panel: the photo blurred through it, a light sheen, and a bright thin edge. */
+/**
+ * The glass panel's stroke, inside its edge: two linear gradients, one from the top left corner and
+ * one from the bottom right, each from the colour to clear before it reaches the other corners.
+ * A gradient of your own runs over the whole stroke instead.
+ */
+const stroke = (ctx: Ctx, panel: Layout["panel"], c: Colours) => {
+  const { x, y, w, h, r } = panel;
+  const line = Math.min(c.edgeWidth, w / 4, h / 4);
+  if (c.edgeOpacity <= 0 || line <= 0) return;
+  ctx.save();
+  // The stroke's shape: what is between the panel's edge and the same shape inside it.
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, r);
+  ctx.roundRect(x + line, y + line, w - line * 2, h - line * 2, Math.max(0, r - line));
+  ctx.clip("evenodd");
+  if (c.gradients.edge) tint(ctx, panel, c.edge, c.edgeOpacity, c.gradients.edge);
+  else {
+    // The far end is the colour at 60 %, clear: white fades through #999999.
+    const far = `#${[1, 3, 5].map((i) => hex2(parseInt(c.edge.slice(i, i + 2), 16) * 0.6)).join("")}`;
+    for (const from of [0, 1]) {
+      const way = from ? -1 : 1;
+      const x0 = x + w * from - way * w * 0.02;
+      const y0 = y + h * from - way * h * 0.035;
+      const light = ctx.createLinearGradient(x0, y0, x0 + way * w * 0.256, y0 + way * h * 0.335);
+      light.addColorStop(0, rgba(c.edge, c.edgeOpacity));
+      light.addColorStop(1, rgba(far, 0));
+      ctx.fillStyle = light;
+      ctx.fillRect(x, y, w, h);
+    }
+  }
+  ctx.restore();
+};
+const hex2 = (n: number) => Math.round(n).toString(16).padStart(2, "0");
+
+/** The glass panel: the photo blurred through it, and a light sheen. Its stroke is over the glows: drawGlassStatic. */
 const glass = (ctx: Ctx, soft: HTMLCanvasElement | null, panel: Layout["panel"], c: Colours, effects: Effect[]) => {
   const { x, y, w, h, r } = panel;
   const k = ctx.getTransform().a;
@@ -321,15 +358,6 @@ const glass = (ctx: Ctx, soft: HTMLCanvasElement | null, panel: Layout["panel"],
   ctx.fillRect(x, y, w, h);
   innerShadows(ctx, effects, k, panel);
   ctx.restore();
-  ctx.beginPath();
-  ctx.roundRect(x + 0.75, y + 0.75, w - 1.5, h - 1.5, r);
-  const edge = ctx.createLinearGradient(x, y, x + w, y + h);
-  edge.addColorStop(0, "rgba(255,255,255,0.45)");
-  edge.addColorStop(0.5, "rgba(255,255,255,0.14)");
-  edge.addColorStop(1, "rgba(255,255,255,0.32)");
-  ctx.strokeStyle = edge;
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
 };
 
 /**
@@ -503,14 +531,14 @@ const write = (ctx: Ctx, style: TextStyle, text: string, x: number, y: number) =
 
 /**
  * The title's size. "Fit the glass" (the default): exactly as wide as the glass panel, larger or
- * smaller. Otherwise the size you set, smaller only if the title would run off the video. The
- * outline, outside the letters, counts in the width.
+ * smaller. Otherwise the size you set, smaller only if the title is wider than the video. Where the
+ * title is does not count, so moving it never changes its size. The outline, outside the letters,
+ * counts in the width.
  */
-const titleSize = (ctx: Ctx, style: TextStyle, text: string, x: number, font: string) => {
+const titleSize = (ctx: Ctx, style: TextStyle, text: string, font: string) => {
   useStyle(ctx, style, style.size, font, 800);
   const line = style.stroke > 0 ? (style.strokeWidth ?? 1) * (style.strokeAlign === "outside" ? 2 : 1) : 0;
-  const edge = 2 * Math.min(x - 20, W - 20 - x) - line;
-  const room = style.fit === false ? edge : Math.min(PANEL.w - line, edge);
+  const room = (style.fit === false ? W - 40 : PANEL.w) - line;
   const scale = room / Math.max(1, ctx.measureText(text).width);
   const size = style.fit === false ? style.size * Math.min(1, scale) : style.size * scale;
   return { size, line };
@@ -597,6 +625,10 @@ export const drawGlassStatic = (ctx: Ctx, { scene, index, change, clip = NO_CLIP
   ctx.save();
   ctx.scale(S, S);
   ctx.textBaseline = "middle";
+  const L = glassLayout(look, type.list, songs.length, index, change);
+
+  // The glass panel's stroke, over the glows behind the words so they do not colour it.
+  if (!hidden.has("panel")) clip(ctx, "panel", L.panel, () => stroke(ctx, L.panel, coloursOf(look)));
 
   if (words.title && !hidden.has("title"))
     clip(
@@ -608,7 +640,7 @@ export const drawGlassStatic = (ctx: Ctx, { scene, index, change, clip = NO_CLIP
         const text = cased(words.title, style.case);
         const x = TITLE.x + (type.titleX ?? 0);
         const y = TITLE.y + (type.titleY ?? 0);
-        const { size } = titleSize(ctx, style, text, x, font);
+        const { size } = titleSize(ctx, style, text, font);
         useStyle(ctx, style, size, font, 800);
         ctx.textAlign = "center";
         ctx.fillStyle = paint(style);
@@ -627,7 +659,6 @@ export const drawGlassStatic = (ctx: Ctx, { scene, index, change, clip = NO_CLIP
       write(ctx, style, text, 60 + type.creditX, 694 + type.creditY);
     });
 
-  const L = glassLayout(look, type.list, songs.length, index, change);
   clip(ctx, "list", L.panel, () => {
     if (!songs.length || hidden.has("list")) return;
     const style = type.list;
@@ -758,7 +789,7 @@ export const glassRects = (settings: Settings, count: number) => {
   const text = cased(words.title, ts.case);
   const x = TITLE.x + (type.titleX ?? 0);
   const y = TITLE.y + (type.titleY ?? 0);
-  const { size, line } = titleSize(g, ts, text, x, font);
+  const { size, line } = titleSize(g, ts, text, font);
   useStyle(g, ts, size, font, 800);
   const tw = g.measureText(text).width + line * 2;
   const cs = type.credit;

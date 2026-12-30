@@ -255,7 +255,7 @@ const findFont = (ctx: Ctx, name: string): Found => {
 
 /** The CSS font of one text style at `px`, and whether it leans by itself. */
 /** The fonts that come with the app, by the names shown in the font list. */
-const APP_FONTS: Record<string, string> = {
+export const APP_FONTS: Record<string, string> = {
   "kantumruy pro": "Kantumruy UI",
   "noto sans khmer": "Noto Khmer UI",
   "tilt warp": "Tilt Warp UI",

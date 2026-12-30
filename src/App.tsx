@@ -45,6 +45,8 @@ import {
   type Template,
   isCardRow,
   themeOf,
+  designOf,
+  keyOf,
 } from "./video/themes";
 import type {
   EffectLayer,
@@ -69,6 +71,10 @@ import type {
   ElementKind,
 } from "./types";
 import { usePlayer } from "./hooks/usePlayer";
+import { FontRow } from "./components/FontRow";
+import { ContextMenu, type MenuItem } from "./components/ContextMenu";
+import { DetailsDialog } from "./components/DetailsDialog";
+import { Home, type Project } from "./components/Home";
 import { PLAY_GRID, area } from "./video/grid";
 import { autoOf, playLayers, typeOf } from "./video/templates/PlayCard";
 import { titleParts } from "./video/templates/FocusList";
@@ -442,9 +448,11 @@ const PhotoChip = ({ photo }: { photo: ImageBitmap | null }) => {
 /** A real frame of the video, small. */
 /** The template designs; each can have its own photo. */
 const DESIGNS = ["classic", "card", "poster", "cover", "sthea", "play", "focus", "glass", "phonk"] as const;
-const designOf = (look: Look) => look.design ?? "classic";
-/** Where a template keeps its songs, photo, look and words: a copy under its own id, others under the design. */
-const keyOf = (look: Look) => look.slot ?? designOf(look);
+/** The words a template opens with the first time: its own, never those of the template used before it. */
+const firstWords = (look: Look): Words => ({
+  ...DEFAULTS.words,
+  ...TEMPLATES.find((t) => designOf(t.look) === designOf(look))?.words,
+});
 /** The built-in template that uses a design, by name. */
 const designName = (design: string) => TEMPLATES.find((t) => designOf(t.look) === design)?.name ?? "this template";
 
@@ -585,6 +593,12 @@ export const App = () => {
   const [exporting, setExporting] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [thumbnail, setThumbnail] = useState(false);
+  // The page opens on the projects, as a video editor does.
+  const [home, setHome] = useState(true);
+  const [details, setDetails] = useState(false);
+  const [menu, setMenu] = useState<{ id: string; x: number; y: number } | null>(null);
+  const closeMenu = useCallback(() => setMenu(null), []);
+  const screen = useRef<HTMLDivElement>(null);
   const [templateName, setTemplateName] = useState("");
   /** The template whose name is being changed, by key (mine:<name> for one of yours). */
   const [renaming, setRenaming] = useState<string | null>(null);
@@ -661,7 +675,22 @@ export const App = () => {
     PLAY_TYPE.list.font,
     "Kantumruy Pro",
     "Noto Sans Khmer",
+    "Inter",
+    "Tilt Warp",
+    "Vast Shadow",
+    "Vujahday Script",
   ]);
+  const [allFonts, setAllFonts] = useState(false);
+  /** Adds the fonts on this computer when the visitor has already allowed it; never asks. */
+  const knownFonts = async () => {
+    if (allFonts) return;
+    try {
+      const { state } = await navigator.permissions.query({ name: "local-fonts" as PermissionName });
+      if (state === "granted") await listFonts();
+    } catch {
+      // This browser cannot list fonts; the fonts of the app are still there.
+    }
+  };
   const listFonts = async () => {
     // Chrome and Edge can list the installed fonts, after asking the visitor once.
     const query = (window as unknown as { queryLocalFonts?: () => Promise<{ family: string }[]> }).queryLocalFonts;
@@ -671,7 +700,12 @@ export const App = () => {
     }
     try {
       const fonts = await query();
-      setFontNames([...new Set(fonts.map((f) => f.family))].sort());
+      setFontNames((own) =>
+        [...new Set([...own, ...fonts.map((f) => f.family).filter((f) => f.trim())])].sort((a, b) =>
+          a.localeCompare(b),
+        ),
+      );
+      setAllFonts(true);
     } catch {
       setNotice({ text: "Fonts were not shared. Type the font name as it appears in Figma." });
     }
@@ -1393,15 +1427,16 @@ export const App = () => {
    * Duplicates a template with everything of its own (look, words, songs, photo, backgrounds), as
    * a new template that changes on its own: changing the copy never changes the one it came from.
    */
-  const duplicateTemplate = async (key: string) => {
+  const duplicateTemplate = async (key: string, fresh?: string) => {
     const id = `copy-${Date.now().toString(36)}`;
     const kind = designAt(key) as TemplateCopy["design"];
-    const name = `${nameOf(key)} copy`;
+    const name = fresh ?? `${nameOf(key)} copy`;
     const base = TEMPLATES.find((t) => designOf(t.look) === kind);
     const fromLook = key === slot ? settings.look : (settings.looks?.[key] ?? base?.look ?? DEFAULTS.look);
     const fromWords = key === slot ? settings.words : settings.texts?.[key];
     // The songs are copied with ids of their own, so a change to a song in one never reaches the other.
-    const source = lists[key] ?? [];
+    // A new project starts without the songs.
+    const source = fresh ? [] : (lists[key] ?? []);
     const stamp = Date.now();
     const songsCopy = source.map((song, i): Song => ({
       ...song,
@@ -1424,6 +1459,8 @@ export const App = () => {
       return next;
     });
     setLists((all) => ({ ...all, [id]: songsCopy }));
+    // A new project starts without a cover of its own.
+    if (!fresh) void storage.copyThumb(key, id);
     const pictures = [
       [designPhotos, setDesignPhotos, "photo"],
       [backdrops, setBackdrops, "back"],
@@ -1442,7 +1479,8 @@ export const App = () => {
       texts: fromWords ? { ...s.texts, [id]: fromWords } : s.texts,
       frames: s.frames?.[key] ? { ...s.frames, [id]: s.frames[key] } : s.frames,
     }));
-    setRenaming(id);
+    if (!fresh) setRenaming(id);
+    return id;
   };
   /** Deletes a duplicated template, with Undo. The one in use goes back to the template it was copied from. */
   const deleteCopy = (id: string) => {
@@ -1580,7 +1618,7 @@ export const App = () => {
       .map((e): [TrackId, string, string, boolean] => [`el:${e.id}`, e.name, elColour(e), !!e.hidden]),
     ...trackList.map(([id, label]): [TrackId, string, string, boolean] => [
       id,
-      id === "title" && fullTitle(vwords) ? fullTitle(vwords) : label,
+      (id === "title" && fullTitle(vwords, vlook.design)) || label,
       TRACK_INFO[id][1],
       (vlook.hidden ?? []).includes(id as never),
     ]),
@@ -1909,6 +1947,8 @@ export const App = () => {
   }, [imageIds]);
 
   keys.current = (event: KeyboardEvent) => {
+    // On the home screen there is nothing to edit.
+    if (home) return;
     const target = event.target;
     if ((target instanceof Element && target.closest("input, textarea, select, [contenteditable]")) || event.altKey)
       return;
@@ -2539,8 +2579,7 @@ export const App = () => {
         looks,
         texts,
         look: own ? template.look : (looks[to] ?? template.look),
-        // A built-in template opens the first time with its own words, if it has any.
-        words: texts[to] ?? (template.words && !own ? { ...s.words, ...template.words } : s.words),
+        words: texts[to] ?? firstWords(template.look),
       };
     });
   /** Duplicated templates, as cards: each opens with its own look, words, songs and photo. */
@@ -2548,20 +2587,36 @@ export const App = () => {
     const base = TEMPLATES.find((t) => designOf(t.look) === c.design);
     return { name: c.name, look: { ...(base?.look ?? DEFAULTS.look), slot: c.id }, words: base?.words };
   });
-  const templateCard = (template: Template, own: boolean) => {
+  /** What a template card shows: its name, songs and small picture. */
+  const cardOf = (template: Template, own: boolean) => {
     const d = keyOf(template.look);
     const here = d === slot;
     const cardLook = own ? template.look : here ? settings.look : (settings.looks?.[d] ?? template.look);
-    const cardWords = here
-      ? settings.words
-      : (settings.texts?.[d] ?? (template.words && !own ? { ...settings.words, ...template.words } : settings.words));
+    const cardWords = here ? settings.words : (settings.texts?.[d] ?? firstWords(template.look));
     // A template without songs still shows its design, with sample names.
     const cardSongs = lists[d]?.length ? lists[d]! : sampleSongs(designAt(d));
     const cardPhoto = designPhotos[d] ?? photo;
     const label = own ? template.name : nameOf(d);
     const id = own ? `mine:${template.name}` : d;
+    const picture = scene && cardSongs.length > 0 && cardPhoto && (
+      <Thumb
+        scene={{ ...scene, settings: { ...settings, words: cardWords }, songs: cardSongs, photo: cardPhoto }}
+        look={cardLook}
+        own={{ photo: cardPhoto, frame: frameOf(d) }}
+      />
+    );
+    return { d, here, label, id, picture };
+  };
+  const templateCard = (template: Template, own: boolean) => {
+    const { d, here, label, id, picture } = cardOf(template, own);
     return (
-      <li key={id}>
+      <li
+        key={id}
+        onContextMenu={(event) => {
+          event.preventDefault();
+          setMenu({ id, x: event.clientX, y: event.clientY });
+        }}
+      >
         <button
           type="button"
           className="template"
@@ -2570,20 +2625,14 @@ export const App = () => {
           onDoubleClick={() => setRenaming(id)}
         >
           <span className="frame">
-            {scene && cardSongs.length > 0 && cardPhoto && (
-              <Thumb
-                scene={{ ...scene, settings: { ...settings, words: cardWords }, songs: cardSongs, photo: cardPhoto }}
-                look={cardLook}
-                own={{ photo: cardPhoto, frame: frameOf(d) }}
-              />
-            )}
+            {picture}
             <span className="tick" aria-hidden="true">
               <Icon name="check" />
             </span>
           </span>
           {renaming !== id && <span className="label">{label}</span>}
         </button>
-        {renaming === id && (
+        {renaming === id && !home && (
           <input
             className="rename"
             aria-label={`New name for ${label}`}
@@ -2640,6 +2689,109 @@ export const App = () => {
       </li>
     );
   };
+
+  /** Every template with whether it is one of your saved styles. */
+  const everyTemplate = (): [Template, boolean][] => [
+    ...[...TEMPLATES, ...copyTemplates].map((t): [Template, boolean] => [t, false]),
+    ...mine.map((t): [Template, boolean] => [t, true]),
+  ];
+  const findTemplate = (id: string) =>
+    everyTemplate().find(([t, own]) => (own ? `mine:${t.name}` : keyOf(t.look)) === id);
+  /** Songs' file size and length, as "133.5M | 41:59". */
+  const sizeAndLength = (list: Song[]) => {
+    const files = new Set(list.map((song) => song.blob));
+    const bytes = [...files].reduce((sum, blob) => sum + blob.size, 0);
+    return `${(bytes / 1048576).toFixed(1)}M | ${clock(totalFrames(list) / FPS)}`;
+  };
+  const openTemplate = (id: string, upload = false) => {
+    const found = findTemplate(id);
+    if (!found) return;
+    player.pause();
+    chooseTemplate(found[0], found[1]);
+    setHome(false);
+    if (upload) setUploading(true);
+  };
+  const createProject = async () => {
+    const id = await duplicateTemplate(slot, `Project ${(settings.copies?.length ?? 0) + 1}`);
+    // It opens at once, empty, ready for its songs.
+    setSettings((s) => {
+      const look = s.looks?.[id];
+      if (!look) return s;
+      const from = keyOf(s.look);
+      return {
+        ...s,
+        looks: { ...s.looks, [from]: s.look },
+        texts: { ...s.texts, [from]: s.words },
+        look,
+        words: s.texts?.[id] ?? s.words,
+      };
+    });
+    setHome(false);
+    setUploading(true);
+  };
+  const renameById = (id: string, value: string | null) => {
+    const found = findTemplate(id);
+    if (found && value !== null) renameTemplate(found[0], found[1], value);
+    setRenaming(null);
+  };
+  /** Only copies and your own styles can be deleted; the built-in templates stay. */
+  const deleteById = (id: string) => {
+    const found = findTemplate(id);
+    if (!found) return;
+    const [template, own] = found;
+    if (own) deleteTemplate(template);
+    else if (template.look.slot) deleteCopy(template.look.slot);
+  };
+  const duplicateById = (id: string) => {
+    const found = findTemplate(id);
+    if (!found) return;
+    const [template, own] = found;
+    if (!own) return void duplicateTemplate(id);
+    let name = `${template.name} copy`;
+    while (mine.some((t) => t.name === name)) name += " copy";
+    const next = [...mine, { ...template, name }];
+    setMine(next);
+    storage.saveTemplates(next);
+    setRenaming(`mine:${name}`);
+  };
+  const menuItems = (id: string): MenuItem[] => {
+    const found = findTemplate(id);
+    const removable = Boolean(found && (found[1] || found[0].look.slot));
+    return [
+      { label: "Open", run: () => openTemplate(id) },
+      { label: "Upload songs", run: () => openTemplate(id, true) },
+      { label: "Rename", keyName: "F2", run: () => setRenaming(id) },
+      { label: "Duplicate", apart: true, run: () => duplicateById(id) },
+      { label: "Delete", keyName: "Delete", danger: true, disabled: !removable, run: () => deleteById(id) },
+    ];
+  };
+  const projects: Project[] = !home
+    ? []
+    : everyTemplate().map(([template, own]) => {
+        const card = cardOf(template, own);
+        return {
+          id: card.id,
+          name: card.label,
+          note: own ? "Saved style" : lists[card.d] ? sizeAndLength(lists[card.d]!) : "Loading…",
+          here: !own && card.here,
+          own,
+          picture: card.picture,
+        };
+      });
+  const exportFacts = (): (readonly [string, string] | null)[] => [
+    ["Name", nameOf(slot)],
+    ["Saved in", "This browser, on this computer"],
+    ["Color space", "Rec. 709 SDR"],
+    ["Imported media", "Copied into the browser"],
+    ["Songs", `${songs.length} · ${sizeAndLength(songs)}`],
+    ["Layers you added", `${elementsOf(look).filter((e) => e.layout === layout).length}`],
+    null,
+    ["Aspect ratio", portrait ? "9:16 (TikTok)" : "16:9 (YouTube)"],
+    ["Preview resolution", portrait ? "1080 × 1920" : "1920 × 1080"],
+    ["Export resolution", "Up to 4K, chosen in Export"],
+    ["Frame rate", `${FPS}.00 fps, up to 60 in Export`],
+    ["Duration", clock(total / FPS)],
+  ];
 
   /** Groups of only elements are locked when all of theirs are; template layers by the look. */
   const groupsLocked = (nodes: LayerNode[]): string[] =>
@@ -2792,6 +2944,18 @@ export const App = () => {
             S-Thea <b>Group</b>
           </span>
         </h1>
+        <button
+          type="button"
+          onClick={() => {
+            player.pause();
+            setHome(true);
+          }}
+        >
+          Home
+        </button>
+        <button type="button" onClick={() => setDetails(true)}>
+          Details
+        </button>
         <button
           type="button"
           className="main"
@@ -3233,10 +3397,36 @@ export const App = () => {
             pick("page");
           }}
         >
-          <div className="screen">
+          <div className="screen" ref={screen}>
             <div className="frame">
               <div className="framename">
-                <span>{portrait ? "TikTok 9:16" : "YouTube 16:9"}</span>
+                <span className="playerbar">
+                  <select
+                    aria-label="Ratio"
+                    title="Ratio of the video"
+                    value={layout}
+                    onChange={(event) =>
+                      setSettings((s) => ({ ...s, layout: event.target.value as Settings["layout"] }))
+                    }
+                  >
+                    <option value="landscape">YouTube 16:9</option>
+                    <option value="portrait">TikTok 9:16</option>
+                  </select>
+                  <button type="button" disabled={!songs.length} onClick={player.toggle}>
+                    {playing ? "Pause" : "Play"}
+                  </button>
+                  <button
+                    type="button"
+                    title="Watch on the whole screen; Esc comes back"
+                    onClick={() =>
+                      void (document.fullscreenElement
+                        ? document.exitFullscreen()
+                        : screen.current?.requestFullscreen())
+                    }
+                  >
+                    ⛶ Full screen
+                  </button>
+                </span>
                 {!portrait && (
                   <button
                     type="button"
@@ -3906,16 +4096,13 @@ export const App = () => {
                       }
                       onChange={setLayer}
                     />
-                    <datalist id="font-names">
-                      {fontNames.map((name) => (
-                        <option key={name} value={name} />
-                      ))}
-                    </datalist>
-                    <TextRow
+                    <FontRow
                       id="layer-font"
                       icon="Aa"
                       label="Font"
-                      list="font-names"
+                      fonts={fontNames}
+                      onOpen={() => void knownFonts()}
+                      onMore={allFonts ? undefined : () => void listFonts()}
                       placeholder={
                         focusWide
                           ? layer === "credit"
@@ -3930,11 +4117,13 @@ export const App = () => {
                       value={vstyle.font}
                       onChange={(font) => editStyle({ font })}
                     />
-                    <TextRow
+                    <FontRow
                       id="layer-latin"
                       icon="Ab"
                       label="English letters and numbers"
-                      list="font-names"
+                      fonts={fontNames}
+                      onOpen={() => void knownFonts()}
+                      onMore={allFonts ? undefined : () => void listFonts()}
                       placeholder="Same font as above"
                       value={vstyle.latinFont ?? ""}
                       onChange={(latinFont) => editStyle({ latinFont })}
@@ -4476,6 +4665,12 @@ export const App = () => {
                           "Glass panel",
                           "A tint over the whole panel; 0 % keeps the glass clear.",
                         ],
+                        [
+                          "edge",
+                          "edgeOpacity",
+                          "Panel stroke",
+                          "The line inside the panel's edge: light from two corners that fades out. Gradient runs your own over all of it.",
+                        ],
                         ["card", "cardOpacity", "Song cards", "The cards of the songs, over the blurred photo."],
                         [
                           "playing",
@@ -4516,16 +4711,19 @@ export const App = () => {
                       // None: the progress is not shown, so it has nothing more to set.
                       const off = progress && colours.progressStyle === "none";
                       const glassTheme = themeOf(vlook);
-                      const gradient = oneColour
-                        ? undefined
-                        : (vlook.glassGradients?.[key] ??
-                          (progress && !colours.progressSolid
-                            ? colours.progressStyle === "line"
-                              ? lineGradient(glassTheme)
-                              : progressGradient(glassTheme)
-                            : key === "bars" && !colours.barsSolid
-                              ? BARS_GRADIENT
-                              : undefined));
+                      // Made solid: a gradient of your own is kept for when you pick Gradient again.
+                      const solid = (progress && colours.progressSolid) || (key === "bars" && colours.barsSolid);
+                      const gradient =
+                        oneColour || solid
+                          ? undefined
+                          : (vlook.glassGradients?.[key] ??
+                            (progress
+                              ? colours.progressStyle === "line"
+                                ? lineGradient(glassTheme)
+                                : progressGradient(glassTheme)
+                              : key === "bars"
+                                ? BARS_GRADIENT
+                                : undefined));
                       // The progress follows Colour until you pick a colour of its own.
                       const solidColour = progress && !colours.progressSolid ? glassTheme.glow : colours[key];
                       const setSolid = (hex: string) =>
@@ -4543,6 +4741,18 @@ export const App = () => {
                           <span className="small" title={hint}>
                             {name}
                           </span>
+                          {key === "edge" && (
+                            <NumberField
+                              id="glass-edge-width"
+                              label="Weight"
+                              unit="px"
+                              step={0.5}
+                              min={0}
+                              max={20}
+                              value={colours.edgeWidth}
+                              onChange={(value) => edit({ edgeWidth: Math.max(0, Math.min(20, value)) })}
+                            />
+                          )}
                           {progress && (
                             <Options
                               name="glass-progress-style"
@@ -5191,7 +5401,20 @@ export const App = () => {
         </div>
       )}
       {dropping && <div className="drop">Drop songs or a photo</div>}
-      {thumbnail && scene && <ThumbnailDialog video={scene} onClose={() => setThumbnail(false)} />}
+      {home && (
+        <Home
+          projects={projects}
+          renaming={renaming}
+          onCreate={() => void createProject()}
+          onOpen={(id) => openTemplate(id)}
+          onMenu={(id, x, y) => setMenu({ id, x, y })}
+          onRename={renameById}
+          onDelete={deleteById}
+          onClose={() => setHome(false)}
+        />
+      )}
+      {menu && <ContextMenu x={menu.x} y={menu.y} items={menuItems(menu.id)} onClose={closeMenu} />}
+      {details && <DetailsDialog rows={exportFacts()} onClose={() => setDetails(false)} />}
       {uploading && (
         <UploadDialog
           template={nameOf(slot)}
@@ -5203,7 +5426,16 @@ export const App = () => {
           onClose={() => setUploading(false)}
         />
       )}
-      {exporting && scene && <ExportDialog scene={scene} clip={clip} onClose={() => setExporting(false)} />}
+      {exporting && scene && (
+        <ExportDialog
+          scene={scene}
+          clip={clip}
+          covering={thumbnail}
+          onCover={() => setThumbnail(true)}
+          onClose={() => setExporting(false)}
+        />
+      )}
+      {thumbnail && scene && <ThumbnailDialog video={scene} onClose={() => setThumbnail(false)} />}
     </div>
   );
 };

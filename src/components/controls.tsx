@@ -180,7 +180,6 @@ export const TextRow = (props: {
   label: string;
   icon: string;
   value: string;
-  list?: string;
   placeholder?: string;
   /** Colour of the letter in the chip, when the text has a colour of its own. */
   color?: string;
@@ -196,7 +195,6 @@ export const TextRow = (props: {
         id={props.id}
         type="text"
         aria-label={props.label}
-        list={props.list}
         placeholder={props.placeholder}
         value={props.value}
         onChange={(event) => props.onChange(event.target.value)}

@@ -282,6 +282,10 @@ export const GLASS_ELEMENTS: DesignElement[] = [
 export const elementsOf = (look: Look): DesignElement[] =>
   look.elements ?? (look.design === "focus" ? FOCUS_ELEMENTS : look.design === "glass" ? GLASS_ELEMENTS : []);
 
+export const designOf = (look: Look) => look.design ?? "classic";
+/** Where a template keeps its songs, photo, look, words and cover: a copy under its own id, others under the design. */
+export const keyOf = (look: Look) => look.slot ?? designOf(look);
+
 export const TEMPLATES: Template[] = [
   { name: "Night drive", look: base },
   { name: "Poster", look: { ...base, design: "poster", theme: "amber", side: "left", spectrum: "dots", dust: false } },
