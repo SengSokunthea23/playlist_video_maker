@@ -70,6 +70,15 @@ export const tracksOf = (look: Look, layout: Settings["layout"]): [TrackLayer, s
       ["eyebrow", "Squares of light"],
       ["photo", "Background"],
     ];
+  if (design === "beast")
+    return [
+      ["title", "Title"],
+      ["credit", "Small line"],
+      ["list", "Song name"],
+      ["panel", "Figure"],
+      ["eyebrow", "Dust"],
+      ["photo", "Glow"],
+    ];
   if (design === "glass" && wide)
     return [
       ["title", "Title"],

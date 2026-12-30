@@ -76,7 +76,7 @@ export type Hit = {
   hard: number;
 };
 /** How many of a song's hits have come by a frame. */
-const passed = (frames: number[], frame: number) => {
+export const passed = (frames: number[], frame: number) => {
   let lo = 0;
   let hi = frames.length;
   while (lo < hi) {

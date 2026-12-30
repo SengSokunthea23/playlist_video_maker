@@ -15,6 +15,7 @@ import {
 } from "./templates/PlayerCard";
 import { CoverFlow } from "./templates/CoverFlow";
 import { drawFocusBackground, drawFocusLive, drawFocusStatic } from "./templates/FocusList";
+import { drawBeastBackground, drawBeastLive } from "./templates/Beast";
 import { drawPhonkBackground, drawPhonkLive, drawPhonkStatic } from "./templates/PhonkCover";
 import { drawGlassBackground, drawGlassLive, drawGlassStatic } from "./templates/GlassList";
 import {
@@ -202,6 +203,7 @@ export class Renderer {
     const glassy = settings.look.design === "glass" && settings.layout === "landscape";
     // Phonk: one card in the middle, in 16:9 and in 9:16.
     const phonk = settings.look.design === "phonk";
+    const beast = settings.look.design === "beast";
     // Play Card has its own 9:16 layout: one song card.
     const play = settings.look.design === "play" && settings.layout === "landscape";
     const playTall = settings.look.design === "play" && settings.layout === "portrait";
@@ -238,6 +240,9 @@ export class Renderer {
     } else if (phonk) {
       ctx.setTransform(this.scale, 0, 0, this.scale, 0, 0);
       drawPhonkBackground(ctx, scene, index, frame - from, clip);
+    } else if (beast) {
+      ctx.setTransform(this.scale, 0, 0, this.scale, 0, 0);
+      drawBeastBackground(ctx, scene, index, frame - from, clip);
     } else if (focus) {
       ctx.setTransform(this.scale, 0, 0, this.scale, 0, 0);
       drawFocusBackground(ctx, scene, index, clip);
@@ -259,6 +264,12 @@ export class Renderer {
       ctx.setTransform(this.scale, 0, 0, this.scale, 0, 0);
     }
     if (settings.look.dust) this.maskedDust(ctx, settings, w, h, t, theme);
+
+    // Beast moves all of it with the music, so nothing of it is kept in the overlay.
+    if (beast) {
+      drawBeastLive(ctx, { scene, index, t, change, local: frame - from, clip });
+      return;
+    }
 
     // The overlay is drawn again while a layer with a clip on the timeline moves.
     const key = [

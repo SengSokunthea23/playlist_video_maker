@@ -118,6 +118,8 @@ type PictureKey =
   | "thumb-back"
   | "band-photo"
   | `photo:${string}`
+  /** The whole photo that a cut-out figure was made from. */
+  | `whole:${string}`
   | `el:${string}`
   | `back:${string}`
   | `panel:${string}`

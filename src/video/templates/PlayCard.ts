@@ -1,5 +1,14 @@
 import type { Scene } from "../renderer";
-import { BAND_FILL, FOCUS_TYPE, GLASS_TYPE, PHONK_TYPE, PLAY_EFFECTS, PLAY_TYPE, type Theme } from "../themes";
+import {
+  BAND_FILL,
+  BEAST_TYPE,
+  FOCUS_TYPE,
+  GLASS_TYPE,
+  PHONK_TYPE,
+  PLAY_EFFECTS,
+  PLAY_TYPE,
+  type Theme,
+} from "../themes";
 import { FPS, clock } from "../audio";
 import type {
   LayerClip,
@@ -203,7 +212,9 @@ export const typeOf = (look: Look): Typography => {
         ? GLASS_TYPE
         : look.design === "phonk"
           ? PHONK_TYPE
-          : PLAY_TYPE;
+          : look.design === "beast"
+            ? BEAST_TYPE
+            : PLAY_TYPE;
   const style = (key: "title" | "credit" | "list"): TextStyle =>
     typeof own?.[key] === "object" ? { ...base[key], ...own[key] } : base[key];
   return {
@@ -262,6 +273,7 @@ const APP_FONTS: Record<string, string> = {
   "vast shadow": "Vast Shadow UI",
   "vujahday script": "Vujahday Script UI",
   inter: "Inter UI",
+  montserrat: "Montserrat UI",
 };
 
 export const fontOf = (ctx: Ctx, style: TextStyle, px: number, appFont: string, appWeight: number) => {

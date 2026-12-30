@@ -220,6 +220,19 @@ export const PHONK_TYPE: Typography = {
   listY: 0,
 };
 
+/** Beast's text: a huge black title, a small spaced line over it, and the song's name in the corner. */
+export const BEAST_TYPE: Typography = {
+  title: { font: "", size: 136, lineHeight: 88, letterSpacing: 0, stroke: 0, case: "upper", color: "#000000" },
+  credit: { font: "", size: 27, lineHeight: 100, letterSpacing: 28, stroke: 0, case: "upper", color: "#000000" },
+  list: { font: "", size: 17, lineHeight: 100, letterSpacing: 14, stroke: 0, case: "upper", color: "#ffffff" },
+  creditX: 0,
+  creditY: 0,
+  titleX: 0,
+  titleY: 0,
+  listX: 0,
+  listY: 0,
+};
+
 /**
  * Glass List's layers, back to front: a teal shade on the right for the title, glows of teal light,
  * and the S-Thea logo at the top left (a picture that comes with the app; replace it with yours).
@@ -311,6 +324,11 @@ export const TEMPLATES: Template[] = [
     name: "Phonk",
     look: { ...base, design: "phonk", theme: "custom", accent: "#ff2a2a", dust: false },
     words: { title: "S-THEA", subtitle: "Phonk • Super slowed" },
+  },
+  {
+    name: "Beast",
+    look: { ...base, design: "beast", theme: "custom", accent: "#b4e01c", dust: false },
+    words: { title: "BEAST MODE", subtitle: "Train in the dark" },
   },
 ];
 

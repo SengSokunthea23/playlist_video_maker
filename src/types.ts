@@ -63,7 +63,7 @@ export type Look = {
   motion?: Partial<Motion>;
   dim: number;
   /** Which layout draws the video. Without it: the classic one. */
-  design?: "classic" | "card" | "poster" | "cover" | "sthea" | "play" | "focus" | "glass" | "phonk";
+  design?: "classic" | "card" | "poster" | "cover" | "sthea" | "play" | "focus" | "glass" | "phonk" | "beast";
   /**
    * A duplicated template: the key its songs, photo, look and words are kept under, so it changes
    * independently of the template it was copied from. Without it, the key is the design.
@@ -110,11 +110,36 @@ export type Look = {
     /** Its layers, front first, when moved in Layers. Without it: PHONK_ORDER. */
     order?: PhonkPart[];
   };
+  /** Beast: how much it moves and shines (0–1.5), its cut-out figure and its layers. Without them: BEAST. */
+  beast?: {
+    /** Small moves all the time and on guitar, piano and voice. */
+    sway?: number;
+    /** The figure coming at the viewer on the bass. */
+    hits?: number;
+    /** Which effects come with the bass. Without it: all of them. */
+    effects?: BeastEffect[];
+    /** Light of the glow and the eyes on the bass. */
+    glow?: number;
+    /** How much dust. */
+    dust?: number;
+    /** How much of a picture's plain background is taken away, 0–1. */
+    cut?: number;
+    /** The figure in black and white. */
+    mono?: boolean;
+    /** 16:9: room in the middle of the title for the head, in design pixels. */
+    gap?: number;
+    /** Its layers, front first, when moved in Layers. Without it: BEAST_ORDER. */
+    order?: BeastPart[];
+  };
   /** Play Card 9:16 only: an album poster, or one song card. Without it: "album". */
   tall?: "card" | "album";
   /** Cover flow and STHEA AI Song only: background lights that jump with the music. Without it: "strong". */
   lights?: "off" | "soft" | "strong";
 };
+/** Beast: an effect that comes with the bass. */
+export type BeastEffect = "shake" | "lines" | "wave" | "slam" | "beams" | "flash";
+/** Beast's layers that can go in front of or behind each other: song name, figure, dust, small line, title. */
+export type BeastPart = "list" | "panel" | "eyebrow" | "credit" | "title";
 /** Phonk's layers that can go in front of or behind each other. */
 export type PhonkPart = "spectrum" | "credit" | "eyebrow" | "cover";
 /**
@@ -186,7 +211,7 @@ export type Typography = {
   /** Moves the whole song list from its place, in design pixels: + is right and down. */
   listX?: number;
   listY?: number;
-  /** Phonk: how far its texts are moved in 9:16, apart from 16:9. */
+  /** Phonk and Beast: how far the texts are moved in 9:16, apart from 16:9. */
   tall?: Partial<Record<`${"title" | "credit" | "list"}${"X" | "Y"}`, number>>;
 };
 

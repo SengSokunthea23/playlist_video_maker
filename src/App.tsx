@@ -24,8 +24,9 @@ import { PanelImagePanel } from "./components/PanelImagePanel";
 import { UploadDialog } from "./components/UploadDialog";
 import { SHAPES, Toolbar, type Tool } from "./components/Toolbar";
 import { type Handle, elementAt, resized, textHeight, turned } from "./video/elements";
-import { family, fullTitle } from "./utils/draw";
+import { clamp, family, fullTitle } from "./utils/draw";
 import { openPhoto } from "./utils/photo";
+import { objectOnly } from "./utils/cutout";
 import { Renderer, type Scene, songAt, totalFrames } from "./video/renderer";
 import { clipOf } from "./utils/short";
 import * as storage from "./utils/storage";
@@ -39,6 +40,7 @@ import {
   FOCUS_TYPE,
   GLASS_TYPE,
   PHONK_TYPE,
+  BEAST_TYPE,
   elementsOf,
   TEMPLATES,
   THEMES,
@@ -47,6 +49,8 @@ import {
   themeOf,
 } from "./video/themes";
 import type {
+  BeastPart,
+  PhonkPart,
   EffectLayer,
   EffectType,
   Gradient,
@@ -73,6 +77,7 @@ import { PLAY_GRID, area } from "./video/grid";
 import { autoOf, playLayers, typeOf } from "./video/templates/PlayCard";
 import { titleParts } from "./video/templates/FocusList";
 import { phonkCard, phonkOrder, phonkRects } from "./video/templates/PhonkCover";
+import { BEAST_EFFECTS, beastOf, beastOrder, beastRects } from "./video/templates/Beast";
 import { PHONK_EFFECTS, beatOf } from "./video/templates/PhonkBeat";
 import { PHONK_COVER_EFFECTS } from "./video/templates/PhonkCoverEffects";
 import { isVideo, soundOf } from "./utils/videoSound";
@@ -366,6 +371,8 @@ const FONTS = [
   ["Tilt Warp UI", "tilt-warp-latin-400-normal", 400] as const,
   ["Vujahday Script UI", "vujahday-script-latin-400-normal", 400] as const,
   ["Vast Shadow UI", "vast-shadow-latin-400-normal", 400] as const,
+  // Beast: its title and small lines.
+  ...[600, 900].map((weight) => ["Montserrat UI", `montserrat-latin-${weight}-normal`, weight] as const),
 ];
 /** Names of the demo songs in Focus List, which is in English. */
 const FOCUS_DEMO = [
@@ -387,6 +394,8 @@ const GLASS_DEMO = [
 ];
 /** Names of the demo songs in Phonk. */
 const PHONK_DEMO = ["Midnight Drift", "Red Line Rush", "Ghost Engine", "Neon Revenge", "Dark Avenue", "Burnout City"];
+/** Names of the demo songs in Beast. */
+const BEAST_DEMO = ["Iron Hour", "No Mercy Set", "Night Shift", "Last Rep", "Cold Steel", "Unchained"];
 const loadFonts = () =>
   Promise.all(
     FONTS.map(async ([family, file, weight]) => {
@@ -434,6 +443,7 @@ const PhotoChip = ({ photo }: { photo: ImageBitmap | null }) => {
     const ctx = ref.current?.getContext("2d");
     if (!ctx || !photo) return;
     const side = Math.min(photo.width, photo.height);
+    ctx.clearRect(0, 0, 64, 64);
     ctx.drawImage(photo, (photo.width - side) / 2, (photo.height - side) / 2, side, side, 0, 0, 64, 64);
   }, [photo]);
   return <canvas ref={ref} className="chip" width={64} height={64} aria-hidden="true" />;
@@ -441,7 +451,7 @@ const PhotoChip = ({ photo }: { photo: ImageBitmap | null }) => {
 
 /** A real frame of the video, small. */
 /** The template designs; each can have its own photo. */
-const DESIGNS = ["classic", "card", "poster", "cover", "sthea", "play", "focus", "glass", "phonk"] as const;
+const DESIGNS = ["classic", "card", "poster", "cover", "sthea", "play", "focus", "glass", "phonk", "beast"] as const;
 const designOf = (look: Look) => look.design ?? "classic";
 /** Where a template keeps its songs, photo, look and words: a copy under its own id, others under the design. */
 const keyOf = (look: Look) => look.slot ?? designOf(look);
@@ -455,7 +465,15 @@ const designName = (design: string) => TEMPLATES.find((t) => designOf(t.look) ==
 const samples: Record<string, Song[]> = {};
 const sampleSongs = (kind: string): Song[] =>
   (samples[kind] ??= (
-    kind === "focus" ? FOCUS_DEMO : kind === "glass" ? GLASS_DEMO : kind === "phonk" ? PHONK_DEMO : DEMO_TITLES
+    kind === "focus"
+      ? FOCUS_DEMO
+      : kind === "glass"
+        ? GLASS_DEMO
+        : kind === "phonk"
+          ? PHONK_DEMO
+          : kind === "beast"
+            ? BEAST_DEMO
+            : DEMO_TITLES
   ).map((title, i) => {
     const frames = 200 * FPS;
     const levels = new Uint8Array(frames * BANDS);
@@ -488,6 +506,9 @@ const Thumb = ({ scene, look, own }: { scene: Scene; look: Look; own?: { photo: 
 
 /** No songs yet. */
 const NO_SONGS: Song[] = [];
+
+/** Whose figure is cut out in Beast: a template's, by its key, or one song's. */
+type FigureTarget = { key: string; song: string | null };
 
 export const App = () => {
   const [settings, setSettings] = useState(storage.loadSettings);
@@ -551,9 +572,28 @@ export const App = () => {
     setSteps((n) => n + 1);
   };
   const ownPhoto = designPhotos[slot] ?? null;
-  const shownPhoto = ownPhoto ?? photo;
+  /**
+   * The figure that comes with Beast: it needs a cut-out picture, so it does not use the shared
+   * photo. Null while it loads; undefined when it could not be loaded.
+   */
+  const [beastPic, setBeastPic] = useState<ImageBitmap | null | undefined>(null);
+  useEffect(() => {
+    let live = true;
+    fetchBlob("./templates/beast.webp")
+      .then(openPhoto)
+      .catch((error) => void console.warn("Figure:", error))
+      .then((picture) => live && setBeastPic(picture ?? undefined));
+    return () => {
+      live = false;
+    };
+  }, []);
+  /** The photo of a template: its own, else the one it comes with, else the shared one. */
+  const photoOf = (d: string) =>
+    designPhotos[d] ?? (designAt(d) === "beast" && beastPic !== undefined ? beastPic : photo);
+  const shownPhoto = photoOf(slot);
   /** The crop of a design's photo: each design has its own, so moving one photo moves no other. */
-  const frameOf = (d: string) => settings.frames?.[d] ?? (designPhotos[d] ? DEFAULTS.photo : settings.photo);
+  const frameOf = (d: string) =>
+    settings.frames?.[d] ?? (designPhotos[d] || designAt(d) === "beast" ? DEFAULTS.photo : settings.photo);
   const [scope, setScope] = useState<"all" | "song">("all");
   const [photos, setPhotos] = useState<Record<string, ImageBitmap>>({});
   /** Play Card: your own picture behind the playing song in the list. */
@@ -661,6 +701,7 @@ export const App = () => {
     PLAY_TYPE.list.font,
     "Kantumruy Pro",
     "Noto Sans Khmer",
+    "Montserrat",
   ]);
   const listFonts = async () => {
     // Chrome and Edge can list the installed fonts, after asking the visitor once.
@@ -746,6 +787,7 @@ export const App = () => {
                 ...(designAt(d) === "focus" && FOCUS_DEMO[i] ? { title: FOCUS_DEMO[i] } : {}),
                 ...(designAt(d) === "glass" && GLASS_DEMO[i] ? { title: GLASS_DEMO[i] } : {}),
                 ...(designAt(d) === "phonk" && PHONK_DEMO[i] ? { title: PHONK_DEMO[i] } : {}),
+                ...(designAt(d) === "beast" && BEAST_DEMO[i] ? { title: BEAST_DEMO[i] } : {}),
               })),
           ]),
         ),
@@ -829,12 +871,16 @@ export const App = () => {
     };
   }, []);
 
+  /** Set further down: a new picture in Beast is cut out by itself, and the photo of an older one forgotten. */
+  const newFigure = useRef<(target: FigureTarget, file: File) => void>(() => undefined);
+  const forgetWhole = useRef<(key: string) => void>(() => undefined);
   /** Gives the template in use its own photo, or null: back to the shared photo. */
   const setTemplatePhoto = useCallback(async (file: File | null) => {
     const d = designRef.current;
     if (!file) {
       setDesignPhotos(({ [d]: _gone, ...rest }) => rest);
       void storage.savePicture(`photo:${d}`, null);
+      forgetWhole.current(d);
       return true;
     }
     try {
@@ -842,6 +888,8 @@ export const App = () => {
       setDesignPhotos((all) => ({ ...all, [d]: bitmap }));
       setSettings((s) => ({ ...s, frames: { ...s.frames, [d]: DEFAULTS.photo } }));
       void storage.savePicture(`photo:${d}`, file);
+      forgetWhole.current(d);
+      newFigure.current({ key: d, song: null }, file);
       return true;
     } catch {
       return false;
@@ -1163,9 +1211,73 @@ export const App = () => {
       const updated: Song = { ...song, photo: file ?? undefined };
       setSongs((list) => list.map((s) => (s.id === song.id ? { ...s, photo: updated.photo } : s)));
       if (!song.id.startsWith("demo-")) void storage.saveSong(updated);
+      forgetWhole.current(`song:${song.id}`);
+      if (file) newFigure.current({ key: `song:${song.id}`, song: song.id }, file);
     } catch {
       setNotice({ text: `Could not read the photo for ${song.title}` });
     }
+  };
+
+  /** The whole photos that figures were cut out of, by template key or "song:" and its id. */
+  const [wholes, setWholes] = useState<Record<string, Blob>>({});
+  /** The figures being cut out now; a newer picture for the same one wins. */
+  const [cutting, setCutting] = useState<string[]>([]);
+  const cutTurn = useRef<Record<string, number>>({});
+  forgetWhole.current = (key) => {
+    cutTurn.current[key] = (cutTurn.current[key] ?? 0) + 1;
+    setCutting((list) => list.filter((k) => k !== key));
+    setWholes(({ [key]: _gone, ...rest }) => rest);
+    void storage.savePicture(`whole:${key}`, null);
+  };
+  /** Shows another version of the same picture: its place and size stay as they are. */
+  const showFigure = async ({ key, song }: FigureTarget, blob: Blob) => {
+    const bitmap = await openPhoto(blob);
+    if (!song) {
+      setDesignPhotos((all) => ({ ...all, [key]: bitmap }));
+      void storage.savePicture(`photo:${key}`, blob);
+      return;
+    }
+    const own = Object.values(listsNow.current)
+      .flat()
+      .find((s) => s.id === song);
+    if (!own) return;
+    const file = new File([blob], "figure.png", { type: blob.type });
+    setPhotos((all) => ({ ...all, [song]: bitmap }));
+    setLists((all) =>
+      Object.fromEntries(
+        Object.entries(all).map(([d, list]) => [d, list.map((s) => (s.id === song ? { ...s, photo: file } : s))]),
+      ),
+    );
+    if (!song.startsWith("demo-")) void storage.saveSong({ ...own, photo: file });
+  };
+  /** Keeps only the main object of a picture; the whole photo is kept, to go back to. */
+  const cutFigure = async (target: FigureTarget, photo: Blob, asked: boolean) => {
+    const { key } = target;
+    const turn = (cutTurn.current[key] = (cutTurn.current[key] ?? 0) + 1);
+    setCutting((list) => [...list.filter((k) => k !== key), key]);
+    try {
+      const cut = await objectOnly(photo);
+      if (cutTurn.current[key] !== turn) return;
+      if (cut) {
+        await showFigure(target, cut);
+        setWholes((all) => ({ ...all, [key]: photo }));
+        void storage.savePicture(`whole:${key}`, photo);
+      } else if (asked) setNotice({ text: "This picture has a see-through background already." });
+    } catch (error) {
+      console.warn("Cut out:", error);
+      if (cutTurn.current[key] !== turn) return;
+      setNotice({
+        text:
+          error instanceof Error && error.message === "nothing"
+            ? "No object stands out in this picture, so it is shown whole."
+            : "The object could not be cut out, so the picture is shown whole.",
+      });
+    } finally {
+      if (cutTurn.current[key] === turn) setCutting((list) => list.filter((k) => k !== key));
+    }
+  };
+  newFigure.current = (target, file) => {
+    if (designOf(settings.look) === "beast") void cutFigure(target, file, false);
   };
   /** Changes one song's own settings; the file is saved once the changes stop. */
   const patchSong = (
@@ -1423,6 +1535,9 @@ export const App = () => {
       });
       return next;
     });
+    // With a cut-out figure goes the whole photo it was made from.
+    for (const [from, to] of [[key, id], ...source.map((s, i) => [`song:${s.id}`, `song:${songsCopy[i].id}`])])
+      void storage.loadPicture(`whole:${from}`).then((blob) => blob && storage.savePicture(`whole:${to}`, blob));
     setLists((all) => ({ ...all, [id]: songsCopy }));
     const pictures = [
       [designPhotos, setDesignPhotos, "photo"],
@@ -1524,6 +1639,24 @@ export const App = () => {
   const editMotion = (change: Partial<Motion>) => editLook({ motion: { ...vlook.motion, ...change } });
   const vwords: Words = { ...words, ...ownSong?.words };
   const vframe: PhotoFrame = ownSong?.frame ?? designFrame;
+  /** The picture whose cut-out the Figure settings are about: this song's own, or the template's own. */
+  const figureTarget: FigureTarget | null =
+    ownSong && photos[ownSong.id]
+      ? { key: `song:${ownSong.id}`, song: ownSong.id }
+      : ownPhoto
+        ? { key: slot, song: null }
+        : null;
+  const figureKey = vlook.design === "beast" ? figureTarget?.key : undefined;
+  useEffect(() => {
+    if (!figureKey) return;
+    let live = true;
+    void storage.loadPicture(`whole:${figureKey}`).then((blob) => {
+      if (live && blob) setWholes((all) => (all[figureKey] ? all : { ...all, [figureKey]: blob }));
+    });
+    return () => {
+      live = false;
+    };
+  }, [figureKey]);
   const editFrame = (change: Partial<PhotoFrame>) =>
     ownSong
       ? patchSong(ownSong.id, { frame: { ...vframe, ...change } })
@@ -1532,9 +1665,14 @@ export const App = () => {
     ownSong ? patchSong(ownSong.id, { look: { ...ownSong.look, ...change } }) : setLook(change);
   /** Phonk: how the cover and the background move with the music. */
   const editBeat = (change: NonNullable<Look["phonk"]>) => editLook({ phonk: { ...vlook.phonk, ...change } });
+  /** Beast: how it moves and shines, its figure and its layers. */
+  const editBeast = (change: NonNullable<Look["beast"]>) => editLook({ beast: { ...vlook.beast, ...change } });
   const vtype: Typography = typeOf(vlook);
   const play = vlook.design === "play";
   const phonk = vlook.design === "phonk";
+  const beast = vlook.design === "beast";
+  /** Templates that show one song, not a list, and have their own 16:9 and 9:16. */
+  const solo = phonk || beast;
   /** The settings layer a node of the layers panel belongs to. */
   const selOf = (id: string): EffectLayer | null =>
     id === "photo" || id === "photo-image"
@@ -1980,20 +2118,27 @@ export const App = () => {
   };
   const songIndex = (node: LayerNode) =>
     node.id.startsWith("song-") ? songs.findIndex((s) => s.id === node.id.slice(5)) : -1;
-  /** The layer of Phonk itself that a node is, when it is one that can be moved. */
-  const phonkPart = (node: LayerNode) => (phonk ? phonkOrder(vlook).find((id) => id === node.id) : undefined);
+  /** Phonk's or Beast's own layers, front first, and a new order for them. */
+  const partOrder: string[] = phonk ? phonkOrder(vlook) : beast ? beastOrder(vlook) : [];
+  const setPartOrder = (order: string[]) =>
+    phonk ? editBeat({ order: order as PhonkPart[] }) : editBeast({ order: order as BeastPart[] });
+  /** The one of them that a node is, when it is one that can be moved. In Beast the song's name is one, too. */
+  const ownPart = (node: LayerNode) => {
+    const own = beast && node.id.startsWith("song-") ? "list" : node.id;
+    return partOrder.find((id) => id === own);
+  };
   const moveNode = (node: LayerNode, target: LayerNode, place: Place) => {
     if (node.id.startsWith("el:")) {
       moveEl(node.id.slice(3), target.id.replace(/^el:/, ""), place);
       return;
     }
-    const part = phonkPart(node);
+    const part = ownPart(node);
     if (part) {
-      const rest = phonkOrder(vlook).filter((id) => id !== part);
-      const at = rest.findIndex((id) => id === target.id);
+      const rest = partOrder.filter((id) => id !== part);
+      const at = rest.findIndex((id) => id === ownPart(target));
       if (at >= 0) {
         rest.splice(at + (place === "above" ? 0 : 1), 0, part);
-        editBeat({ order: rest });
+        setPartOrder(rest);
       }
       return;
     }
@@ -2003,11 +2148,9 @@ export const App = () => {
     // Taking the song out moves those after it up one place.
     moveTo(from, (place === "above" ? to : to + 1) - (from < to ? 1 : 0));
   };
-  /** The layers that go up and down: your elements, Phonk's own layers, and the songs where the list is shown. */
+  /** The layers that go up and down: your elements, Phonk's and Beast's own layers, and the songs where the list is shown. */
   const movableNode = (node: LayerNode) =>
-    node.id.startsWith("el:") ||
-    Boolean(phonkPart(node)) ||
-    (node.id.startsWith("song-") && !phonk && !isLocked("list"));
+    node.id.startsWith("el:") || Boolean(ownPart(node)) || (node.id.startsWith("song-") && !solo && !isLocked("list"));
   /**
    * Where a dragged layer goes when let go over a row: a song among the songs; an element beside
    * another, or over the template's own layers to the nearest place it can be: in front of the
@@ -2015,17 +2158,17 @@ export const App = () => {
    */
   const dropSpot = (nodes: LayerNode[], node: LayerNode, over: LayerNode, upper: boolean) => {
     const beside = { target: over, place: upper ? ("above" as const) : ("below" as const) };
-    if (node.id.startsWith("song-")) return over.id.startsWith("song-") ? beside : null;
+    if (node.id.startsWith("song-") && !beast) return over.id.startsWith("song-") ? beside : null;
     const list = nodes[0].children ?? [];
     const at = list.findIndex((n) => n.id === over.id || n.children?.some((c) => c.id === over.id));
-    if (phonkPart(node)) {
-      // One of Phonk's own layers stays among them: above the first or below the last at most.
-      if (phonkPart(over)) return beside;
-      const parts = list.filter(phonkPart);
+    if (ownPart(node)) {
+      // One of the template's own layers stays among them: above the first or below the last at most.
+      if (ownPart(over)) return beside;
+      const parts = list.filter(ownPart);
       if (at < 0) return null;
       return at < list.indexOf(parts[0])
         ? { target: parts[0], place: "above" as const }
-        : { target: phonkPart(list[at]) ? list[at] : parts.at(-1)!, place: "below" as const };
+        : { target: ownPart(list[at]) ? list[at] : parts.at(-1)!, place: "below" as const };
     }
     if (over.id.startsWith("el:")) return beside;
     const own = list.findIndex((n) => !n.id.startsWith("el:"));
@@ -2038,21 +2181,20 @@ export const App = () => {
   };
   /** One place up (1) or down (−1), by the arrows of a row. */
   const stepNode = (node: LayerNode, by: number) => {
-    const part = phonkPart(node);
+    const part = ownPart(node);
     if (part) {
-      const order = phonkOrder(vlook);
+      const order = [...partOrder];
       const at = order.indexOf(part);
       [order[at], order[at - by]] = [order[at - by], part];
-      editBeat({ order });
+      setPartOrder(order);
     } else if (node.id.startsWith("el:")) orderEl(node.id.slice(3), by);
     else moveTo(songIndex(node), songIndex(node) - by);
   };
   const nodeSteps = (node: LayerNode) => {
     if (node.id.startsWith("el:")) return elSteps(node.id.slice(3));
-    const part = phonkPart(node);
+    const part = ownPart(node);
     if (part) {
-      const order = phonkOrder(vlook);
-      return { up: order[0] !== part, down: order.at(-1) !== part };
+      return { up: partOrder[0] !== part, down: partOrder.at(-1) !== part };
     }
     const at = songIndex(node);
     return { up: at > 0, down: at >= 0 && at < songs.length - 1 };
@@ -2192,7 +2334,7 @@ export const App = () => {
     },
   ];
   /** Phonk, 16:9 and 9:16: its layers, front first, as you moved them. */
-  const phonkSong = songs[current];
+  const soloSong = songs[current];
   const phonkParts: LayerNode[] = [
     {
       id: "credit",
@@ -2209,18 +2351,58 @@ export const App = () => {
       kind: "group",
       children: [
         { id: "title", name: vwords.title || "Name", kind: "text", hide: "title", edit: vwords.title },
-        ...(phonkSong
+        ...(soloSong
           ? [
               {
-                id: `song-${phonkSong.id}`,
-                name: phonkSong.title,
+                id: `song-${soloSong.id}`,
+                name: soloSong.title,
                 kind: "text" as const,
                 hide: "list",
-                edit: phonkSong.title,
+                edit: soloSong.title,
               },
             ]
           : []),
         { id: "panel", name: "Cover photo", kind: "image", hide: "panel" },
+      ],
+    },
+  ];
+  /** Beast, 16:9 and 9:16: its layers, front first, as you moved them. */
+  const beastParts: Record<BeastPart, LayerNode | null> = {
+    list: soloSong
+      ? { id: `song-${soloSong.id}`, name: soloSong.title, kind: "text", hide: "list", edit: soloSong.title }
+      : null,
+    panel: { id: "panel", name: "Figure", kind: "image", hide: "panel" },
+    eyebrow: { id: "eyebrow", name: "Dust", kind: "shape", hide: "eyebrow" },
+    credit: {
+      id: "credit",
+      name: vwords.subtitle || "Small line",
+      kind: "text",
+      hide: "credit",
+      edit: vwords.subtitle,
+    },
+    title: { id: "title", name: vwords.title || "Title", kind: "text", hide: "title", edit: vwords.title },
+  };
+  const beastNodes: LayerNode[] = [
+    {
+      id: "page",
+      name: `Beast · ${layout === "portrait" ? "1080 × 1920" : "1920 × 1080"}`,
+      kind: "frame",
+      children: [
+        ...[...shownElements]
+          .reverse()
+          .filter((e) => !e.behind)
+          .map(elementNode),
+        ...beastOrder(vlook).flatMap((id) => beastParts[id] ?? []),
+        {
+          id: "lights",
+          name: "Behind the title",
+          kind: "group",
+          children: [...shownElements]
+            .reverse()
+            .filter((e) => e.behind)
+            .map(elementNode),
+        },
+        { id: "photo", name: "Glow", kind: "shape", hide: "photo" },
       ],
     },
   ];
@@ -2302,17 +2484,19 @@ export const App = () => {
       ],
     },
   ];
-  /** Glass List and Phonk: where the title, the line and the song list (or name) are, to pick and drag them in the preview. */
+  /** Glass List, Phonk and Beast: where the title, the line and the song list (or name) are, to pick and drag them in the preview. */
   type GlassPart = "title" | "credit" | "list";
-  const boxed = glassWide || phonk;
+  const boxed = glassWide || solo;
   const boxSettings = { ...settings, look: vlook, words: vwords };
   const glassBoxes = glassWide
     ? glassRects(boxSettings, songs.length)
     : phonk
-      ? phonkRects(boxSettings, phonkSong?.title)
-      : null;
-  /** The part's layer in Layers: Phonk shows the name of the song playing. */
-  const partNode = (id: GlassPart) => (phonk && id === "list" && phonkSong ? `song-${phonkSong.id}` : id);
+      ? phonkRects(boxSettings, soloSong?.title)
+      : beast
+        ? beastRects(boxSettings, soloSong?.title)
+        : null;
+  /** The part's layer in Layers: Phonk and Beast show the name of the song playing. */
+  const partNode = (id: GlassPart) => (solo && id === "list" && soloSong ? `song-${soloSong.id}` : id);
   const glassAt = (x: number, y: number): GlassPart | null =>
     (["title", "credit", "list"] as const).find((id) => {
       const r = glassBoxes?.[id];
@@ -2329,16 +2513,18 @@ export const App = () => {
   /** The part of Glass List or Phonk picked in Layers or the preview; the glass panel moves with its songs. */
   const glassPicked: GlassPart | null = !boxed
     ? null
-    : (glassWide && activeNode === "panel") || (phonk && activeNode.startsWith("song-"))
+    : (glassWide && activeNode === "panel") || (solo && activeNode.startsWith("song-"))
       ? "list"
       : activeNode === "title" || activeNode === "credit" || activeNode === "list"
         ? activeNode
         : null;
   const GLASS_NAMES: Record<GlassPart, string> = phonk
     ? { title: "Name", credit: "Corner line", list: "Song name" }
-    : { title: "Title", credit: "Line at the bottom", list: "Song list and glass" };
-  /** Phonk keeps the places of its texts in 9:16 apart from those in 16:9. */
-  const tallText = phonk && layout === "portrait";
+    : beast
+      ? { title: "Title", credit: "Small line", list: "Song name" }
+      : { title: "Title", credit: "Line at the bottom", list: "Song list and glass" };
+  /** Phonk and Beast keep the places of their texts in 9:16 apart from those in 16:9. */
+  const tallText = solo && layout === "portrait";
   const glassXY = (part: GlassPart) => {
     const at = tallText ? (vtype.tall ?? {}) : vtype;
     return [at[`${part}X`] ?? 0, at[`${part}Y`] ?? 0] as const;
@@ -2557,7 +2743,7 @@ export const App = () => {
       : (settings.texts?.[d] ?? (template.words && !own ? { ...settings.words, ...template.words } : settings.words));
     // A template without songs still shows its design, with sample names.
     const cardSongs = lists[d]?.length ? lists[d]! : sampleSongs(designAt(d));
-    const cardPhoto = designPhotos[d] ?? photo;
+    const cardPhoto = photoOf(d);
     const label = own ? template.name : nameOf(d);
     const id = own ? `mine:${template.name}` : d;
     return (
@@ -2651,7 +2837,19 @@ export const App = () => {
   const lockedKeys = [
     ...lockedElements,
     ...(vlook.locked ?? []),
-    ...groupsLocked(layered ? layerNodes : focusWide ? focusNodes : glassWide ? glassNodes : phonk ? phonkNodes : []),
+    ...groupsLocked(
+      layered
+        ? layerNodes
+        : focusWide
+          ? focusNodes
+          : glassWide
+            ? glassNodes
+            : phonk
+              ? phonkNodes
+              : beast
+                ? beastNodes
+                : [],
+    ),
   ];
   /** A template layer locked by itself or with a group it is in. */
   const isLocked = (id: string) => {
@@ -2666,8 +2864,20 @@ export const App = () => {
       return null;
     };
     return (
-      walk(layered ? layerNodes : focusWide ? focusNodes : glassWide ? glassNodes : phonk ? phonkNodes : [], false) ??
-      false
+      walk(
+        layered
+          ? layerNodes
+          : focusWide
+            ? focusNodes
+            : glassWide
+              ? glassNodes
+              : phonk
+                ? phonkNodes
+                : beast
+                  ? beastNodes
+                  : [],
+        false,
+      ) ?? false
     );
   };
   /** When the picked track's layer is on screen and how it comes and goes, under its settings. */
@@ -2944,9 +3154,9 @@ export const App = () => {
                   {...moving}
                   onHover={(node) => setHoverEl(node?.id.startsWith("el:") ? node.id.slice(3) : null)}
                 />
-              ) : phonk ? (
+              ) : solo ? (
                 <LayerTree
-                  nodes={phonkNodes}
+                  nodes={phonk ? phonkNodes : beastNodes}
                   active={selEl ? `el:${selEl}` : activeNode}
                   hidden={[...(vlook.hidden ?? []), ...hiddenElements]}
                   onSelect={(node) => {
@@ -2955,8 +3165,15 @@ export const App = () => {
                     else if (!node.id.startsWith("el:")) {
                       setTab("Design");
                       // The effects of the cover or of the background come into view.
-                      const group =
-                        node.id === "photo" ? "phonk-back" : node.id === "eyebrow" ? "phonk-lights" : "phonk-cover";
+                      const group = beast
+                        ? node.id === "panel"
+                          ? "add-photo"
+                          : "beast-moves"
+                        : node.id === "photo"
+                          ? "phonk-back"
+                          : node.id === "eyebrow"
+                            ? "phonk-lights"
+                            : "phonk-cover";
                       if (["photo", "eyebrow", "panel", "cover"].includes(node.id))
                         setTimeout(
                           () => document.getElementById(group)?.scrollIntoView({ block: "center", behavior: "smooth" }),
@@ -2988,8 +3205,8 @@ export const App = () => {
                 />
               ) : (
                 <p className="empty">
-                  Layers are for Play Card, Focus List and Glass List in YouTube 16:9, and for Phonk. Choose one in
-                  Templates to edit it layer by layer, as in Figma.
+                  Layers are for Play Card, Focus List and Glass List in YouTube 16:9, and for Phonk and Beast. Choose
+                  one in Templates to edit it layer by layer, as in Figma.
                 </p>
               ))}
 
@@ -3355,7 +3572,7 @@ export const App = () => {
                       if (hit !== "photo") return;
                     }
                     // A locked photo stays where it is.
-                    if (isLocked(phonk ? "panel" : "photo")) return;
+                    if (isLocked(solo ? "panel" : "photo")) return;
                     capture(event);
                     drag.current = { x: event.clientX, y: event.clientY };
                   }}
@@ -3420,6 +3637,8 @@ export const App = () => {
                     const shown = (own && photos[own.id]) || shownPhoto;
                     const ratio = shown.width / shown.height;
                     const move = (frame: PhotoFrame): PhotoFrame => {
+                      // Beast's figure stands on the bottom edge: it goes aside and down as far as the mouse, never up off it.
+                      if (beast) return { ...frame, x: clamp(frame.x - dx), y: clamp(frame.y - dy, 0, 0.5) };
                       const wide = Math.max(1, ratio / aspect) * frame.zoom - 1;
                       const tall = Math.max(1, aspect / ratio) * frame.zoom - 1;
                       const step = (value: number, delta: number, room: number) =>
@@ -3784,9 +4003,11 @@ export const App = () => {
                         label={
                           glassWide
                             ? "Line at the bottom"
-                            : vlook.design === "phonk"
+                            : phonk
                               ? "Corner line"
-                              : "Line below the name"
+                              : beast
+                                ? "Small line above the title"
+                                : "Line below the name"
                         }
                         value={vwords.subtitle}
                         onChange={(subtitle) => editWords({ subtitle })}
@@ -3813,7 +4034,7 @@ export const App = () => {
                       )}
                     </div>
                   )}
-                  {!play && !glassWide && !phonk && (
+                  {!play && !glassWide && !solo && (
                     <TextRow
                       id="eyebrow"
                       icon="t"
@@ -3823,7 +4044,7 @@ export const App = () => {
                     />
                   )}
                 </Group>
-                {!(play && portrait) && !phonk && (
+                {!(play && portrait) && !solo && (
                   <Group title="Song list">
                     <div className={play && !portrait ? "textxy" : "textone"}>
                       <TextRow
@@ -3867,7 +4088,7 @@ export const App = () => {
                     )}
                   </Group>
                 )}
-                {!play && !glassWide && !phonk && (
+                {!play && !glassWide && !solo && (
                   <Group title="Above the bars">
                     <TextRow
                       id="left"
@@ -3892,7 +4113,7 @@ export const App = () => {
                       label="Text"
                       value={layer}
                       options={
-                        phonk
+                        solo
                           ? TEXT_LAYERS.map(([id]) => [id, GLASS_NAMES[id]] as const)
                           : focusWide || glassWide
                             ? TEXT_LAYERS.map(
@@ -3921,11 +4142,13 @@ export const App = () => {
                           ? layer === "credit"
                             ? "Vast Shadow"
                             : "Tilt Warp"
-                          : phonk || (glassWide && layer === "credit")
-                            ? "Inter"
-                            : vlook.khmerFont === "noto"
-                              ? "Noto Sans Khmer"
-                              : "Kantumruy Pro"
+                          : beast
+                            ? "Montserrat"
+                            : phonk || (glassWide && layer === "credit")
+                              ? "Inter"
+                              : vlook.khmerFont === "noto"
+                                ? "Noto Sans Khmer"
+                                : "Kantumruy Pro"
                       }
                       value={vstyle.font}
                       onChange={(font) => editStyle({ font })}
@@ -3939,12 +4162,12 @@ export const App = () => {
                       value={vstyle.latinFont ?? ""}
                       onChange={(latinFont) => editStyle({ latinFont })}
                     />
-                    <div className={`pair${layer === "list" && !phonk ? " three" : ""}`}>
+                    <div className={`pair${layer === "list" && !solo ? " three" : ""}`}>
                       <NumberField
                         id="layer-size"
                         icon="T"
                         label={
-                          phonk
+                          solo
                             ? vstyle.fit === false
                               ? "Size"
                               : "Size (shrinks to fit; type a size to use it)"
@@ -3962,7 +4185,7 @@ export const App = () => {
                         value={vstyle.size}
                         // Typing a size means the text uses it, not the width of the glass or the cover.
                         onChange={(size) =>
-                          editStyle(phonk || (glassWide && layer === "title") ? { size, fit: false } : { size })
+                          editStyle(solo || (glassWide && layer === "title") ? { size, fit: false } : { size })
                         }
                       />
                       <NumberField
@@ -3975,7 +4198,7 @@ export const App = () => {
                         value={vstyle.letterSpacing}
                         onChange={(letterSpacing) => editStyle({ letterSpacing })}
                       />
-                      {layer === "list" && !phonk && (
+                      {layer === "list" && !solo && (
                         <NumberField
                           id="layer-line"
                           icon="↕"
@@ -3988,16 +4211,33 @@ export const App = () => {
                         />
                       )}
                     </div>
-                    {(phonk || (glassWide && layer === "title")) && (
+                    {(solo || (glassWide && layer === "title")) && (
                       <Options
                         name="title-fit"
-                        label={phonk ? "Width" : "Title width"}
+                        label={solo ? "Width" : "Title width"}
                         value={vstyle.fit === false ? "size" : "fit"}
                         options={[
-                          ["fit", phonk ? "Shrink to fit" : "Fit the glass width"],
+                          [
+                            "fit",
+                            beast && layer === "title"
+                              ? "Fill the width"
+                              : solo
+                                ? "Shrink to fit"
+                                : "Fit the glass width",
+                          ],
                           ["size", "Use the size"],
                         ]}
                         onChange={(value) => editStyle({ fit: value === "fit" })}
+                      />
+                    )}
+                    {beast && layer === "title" && !portrait && (
+                      <Slider
+                        id="beast-gap"
+                        label="Gap for the head"
+                        max={400}
+                        value={beastOf(vlook).gap}
+                        text={`${Math.round(beastOf(vlook).gap)} px`}
+                        onChange={(gap) => editBeast({ gap })}
                       />
                     )}
                     <fieldset className="options casebar">
@@ -4154,7 +4394,15 @@ export const App = () => {
                         title={`Sizes are in the ${DW} × ${DH} design.`}
                         onClick={() =>
                           editLook({
-                            type: focusWide ? FOCUS_TYPE : glassWide ? GLASS_TYPE : phonk ? PHONK_TYPE : PLAY_TYPE,
+                            type: focusWide
+                              ? FOCUS_TYPE
+                              : glassWide
+                                ? GLASS_TYPE
+                                : phonk
+                                  ? PHONK_TYPE
+                                  : beast
+                                    ? BEAST_TYPE
+                                    : PLAY_TYPE,
                           })
                         }
                       >
@@ -4253,11 +4501,17 @@ export const App = () => {
                   />
                 )}
                 {show("photo") && (
-                  <Group title="Photo">
+                  <Group title={beast ? "Figure" : "Photo"}>
                     <div className="fillrow">
                       <PhotoChip photo={(ownSong && photos[ownSong.id]) || shownPhoto} />
                       <span>
-                        {ownSong && photos[ownSong.id] ? "Song photo" : ownPhoto ? "Own photo" : "Shared photo"}
+                        {ownSong && photos[ownSong.id]
+                          ? "Song photo"
+                          : ownPhoto
+                            ? "Own photo"
+                            : beast
+                              ? "Beast figure"
+                              : "Shared photo"}
                         <small>
                           {ownSong && photos[ownSong.id]
                             ? ownSong.title
@@ -4290,8 +4544,8 @@ export const App = () => {
                         <button
                           type="button"
                           className="icon"
-                          aria-label="Use the shared photo again"
-                          title="Use the shared photo again"
+                          aria-label={beast ? "Use the figure of the template again" : "Use the shared photo again"}
+                          title={beast ? "Use the figure of the template again" : "Use the shared photo again"}
                           onClick={() => void setTemplatePhoto(null)}
                         >
                           <Icon name="remove" />
@@ -4300,14 +4554,78 @@ export const App = () => {
                     </div>
                     <Slider
                       id="photo-zoom"
-                      label="Zoom"
-                      min={1}
-                      max={3}
+                      label={beast ? "Size" : "Zoom"}
+                      min={beast ? 0.4 : 1}
+                      max={beast ? 2.5 : 3}
                       value={vframe.zoom}
                       onChange={(zoom) => editFrame({ zoom })}
                     />
                     <Slider id="photo-x" label="X" value={vframe.x} onChange={(x) => editFrame({ x })} />
-                    <Slider id="photo-y" label="Y" value={vframe.y} onChange={(y) => editFrame({ y })} />
+                    <Slider
+                      id="photo-y"
+                      label="Y"
+                      max={beast ? 0.5 : 1}
+                      value={beast ? Math.min(0.5, vframe.y) : vframe.y}
+                      onChange={(y) => editFrame({ y })}
+                    />
+                    {beast && (
+                      <>
+                        {figureTarget &&
+                          (cutting.includes(figureTarget.key) ? (
+                            <button type="button" id="cut-figure" disabled>
+                              Cutting out the object…
+                            </button>
+                          ) : wholes[figureTarget.key] ? (
+                            <button
+                              type="button"
+                              id="whole-figure"
+                              onClick={() => {
+                                const whole = wholes[figureTarget.key];
+                                void showFigure(figureTarget, whole).then(() => forgetWhole.current(figureTarget.key));
+                              }}
+                            >
+                              Use the whole photo
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              id="cut-figure"
+                              onClick={() => {
+                                const { key, song } = figureTarget;
+                                void (
+                                  song ? Promise.resolve(ownSong?.photo) : storage.loadPicture(`photo:${key}`)
+                                ).then((blob) => blob && cutFigure(figureTarget, blob, true));
+                              }}
+                            >
+                              Keep only the object
+                            </button>
+                          ))}
+                        {figureTarget && !wholes[figureTarget.key] && !cutting.includes(figureTarget.key) && (
+                          <Slider
+                            id="beast-cut"
+                            label="Plain back"
+                            max={1}
+                            value={beastOf(vlook).cut}
+                            text={`${Math.round(beastOf(vlook).cut * 100)}%`}
+                            onChange={(cut) => editBeast({ cut })}
+                          />
+                        )}
+                        <Options
+                          name="beast-mono"
+                          label="Colours of the figure"
+                          value={beastOf(vlook).mono ? "mono" : "own"}
+                          options={[
+                            ["mono", "Black and white"],
+                            ["own", "As in the picture"],
+                          ]}
+                          onChange={(value) => editBeast({ mono: value === "mono" })}
+                        />
+                        <p className="hint small">
+                          Any photo works, JPG or PNG: only its main object (person, animal, thing) is kept. This runs
+                          in your browser; the photo is not uploaded.
+                        </p>
+                      </>
+                    )}
                     <Slider
                       id="dim"
                       label="Darken"
@@ -4318,7 +4636,7 @@ export const App = () => {
                     <p className="hint small">
                       {ownSong
                         ? "Replace gives only this song its own photo."
-                        : `Replace changes the photo of ${nameOf(slot)} only. Drag the preview to move it.`}
+                        : `Replace changes the photo of ${nameOf(slot)} only. ${beast ? "Drag the figure to move it; Size brings its head higher." : "Drag the preview to move it."}`}
                     </p>
                   </Group>
                 )}
@@ -4670,7 +4988,7 @@ export const App = () => {
                     </p>
                   </Group>
                 )}
-                {show(null) && !focusWide && !glassWide && !phonk && (
+                {show(null) && !focusWide && !glassWide && !solo && (
                   <Group title="Layout">
                     {!play && (
                       <Options
@@ -4856,6 +5174,66 @@ export const App = () => {
                     >
                       Reset this layer to design
                     </button>
+                  </Group>
+                )}
+                {show(null) && beast && (
+                  <Group title="Movement and dust">
+                    <div id="beast-moves" className="beat">
+                      <Slider
+                        id="beast-sway"
+                        label="Soft move"
+                        max={1.5}
+                        value={beastOf(vlook).sway}
+                        text={`${Math.round(beastOf(vlook).sway * 100)}%`}
+                        onChange={(sway) => editBeast({ sway })}
+                      />
+                      <Slider
+                        id="beast-hits"
+                        label="Bass hits"
+                        max={1.5}
+                        value={beastOf(vlook).hits}
+                        text={`${Math.round(beastOf(vlook).hits * 100)}%`}
+                        onChange={(hits) => editBeast({ hits })}
+                      />
+                      <Slider
+                        id="beast-glow"
+                        label="Light"
+                        max={1.5}
+                        value={beastOf(vlook).glow}
+                        text={`${Math.round(beastOf(vlook).glow * 100)}%`}
+                        onChange={(glow) => editBeast({ glow })}
+                      />
+                      <Slider
+                        id="beast-dust"
+                        label="Dust"
+                        max={1.5}
+                        value={beastOf(vlook).dust}
+                        text={`${Math.round(beastOf(vlook).dust * 100)}%`}
+                        onChange={(dust) => editBeast({ dust })}
+                      />
+                      <fieldset className="motion-styles beat-effects">
+                        <legend>Effects on the bass</legend>
+                        <div>
+                          {BEAST_EFFECTS.map(([id, name]) => (
+                            <label key={id}>
+                              <input
+                                type="checkbox"
+                                checked={beastOf(vlook).effects.includes(id)}
+                                onChange={(event) => {
+                                  const rest = beastOf(vlook).effects.filter((e) => e !== id);
+                                  editBeast({ effects: event.target.checked ? [...rest, id] : rest });
+                                }}
+                              />
+                              {name}
+                            </label>
+                          ))}
+                        </div>
+                      </fieldset>
+                      <p className="hint small">
+                        Bass hits: how hard everything below hits. Soft move: small moves always, and on guitar, piano
+                        and voice. Black flash comes only on the hardest hits, at most twice a second.
+                      </p>
+                    </div>
                   </Group>
                 )}
                 {show(null) && phonk && (
