@@ -177,7 +177,11 @@ export const drawFocusStatic = (ctx: Ctx, { scene, index, change, clip = NO_CLIP
       const style = type.credit;
       useStyle(ctx, style, style.size, SERIF, 700);
       ctx.fillStyle = "rgba(255,255,255,0.88)";
-      const text = ellipsis(ctx, cased(words.subtitle, style.case), 640);
+      const whole = cased(words.subtitle, style.case);
+      // A long line gets smaller letters to fit 640 px; only past 70 % of the size is it cut short.
+      const fit = Math.max(0.7, 639 / Math.max(1, ctx.measureText(whole).width));
+      if (fit < 1) useStyle(ctx, style, style.size * fit, SERIF, 700);
+      const text = ellipsis(ctx, whole, 640);
       write(ctx, style, text, TEXT_X + 2 + type.creditX, 186 + type.creditY);
     });
 

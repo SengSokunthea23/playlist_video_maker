@@ -6125,3 +6125,67 @@ dialog.uploaddialog {
   border-radius: 6px;
   background: none;
 }
+
+/* All songs / This song: one style for every song, or this song back to it */
+.scope > .scope-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 0;
+  background: none;
+}
+.scope-actions button {
+  flex: 1;
+  min-height: 30px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+/* Undo and Redo on the line of the name "Change", above the two choices */
+.scope {
+  position: relative;
+}
+.scope > .tl-history {
+  position: absolute;
+  top: -21px;
+  right: 0;
+  width: auto;
+  margin: 0;
+  padding: 0;
+  background: none;
+}
+
+/* The list of ready texts at the end of a text row: the arrow shows, the select lies over it */
+.textrow .picks {
+  flex: none;
+  position: relative;
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border-radius: 4px;
+  color: var(--quiet);
+}
+.textrow .picks:hover {
+  background: var(--hover);
+}
+.textrow .picks:focus-within {
+  outline: 2px solid var(--light);
+}
+.picks svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.picks select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  opacity: 0;
+  cursor: pointer;
+}

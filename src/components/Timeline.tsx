@@ -32,7 +32,7 @@ type Props = {
   onToggle?: (id: TrackId) => void;
   /** Cuts the song under the playhead in two there. */
   onCut?: () => void;
-  /** Undo and redo of the song list, and whether there is anything to undo or redo. */
+  /** Undo and redo of the songs and the style, and whether there is anything to undo or redo. */
   onUndo?: () => void;
   onRedo?: () => void;
   canUndo?: boolean;
@@ -46,6 +46,34 @@ type Props = {
   onSelect?: (id: string | null) => void;
   onDelete?: () => void;
 };
+
+/** The two arrows that take a change back and make it again. */
+export const UndoRedo = ({
+  canUndo,
+  canRedo,
+  onUndo,
+  onRedo,
+}: {
+  canUndo: boolean;
+  canRedo: boolean;
+  onUndo?: () => void;
+  onRedo?: () => void;
+}) => (
+  <div className="tl-history" role="group" aria-label="Undo and redo">
+    <button type="button" title="Undo (Ctrl + Z)" aria-label="Undo" disabled={!canUndo} onClick={onUndo}>
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M9 14 4 9l5-5" />
+        <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
+      </svg>
+    </button>
+    <button type="button" title="Redo (Ctrl + Shift + Z)" aria-label="Redo" disabled={!canRedo} onClick={onRedo}>
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="m15 14 5-5-5-5" />
+        <path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13" />
+      </svg>
+    </button>
+  </div>
+);
 
 const MAX_ZOOM = 24;
 /** Seconds moved by one notch of the mouse wheel. */
@@ -526,28 +554,7 @@ export const Timeline = ({
         {tracks.length > 0 && songs.length > 0 && (
           <span className="tl-hint">Drag a clip to move it, or its ends to trim it</span>
         )}
-        {onUndo && (
-          <div className="tl-history" role="group" aria-label="Undo and redo">
-            <button type="button" title="Undo (Ctrl + Z)" aria-label="Undo" disabled={!canUndo} onClick={onUndo}>
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M9 14 4 9l5-5" />
-                <path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />
-              </svg>
-            </button>
-            <button
-              type="button"
-              title="Redo (Ctrl + Shift + Z)"
-              aria-label="Redo"
-              disabled={!canRedo}
-              onClick={onRedo}
-            >
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d="m15 14 5-5-5-5" />
-                <path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13" />
-              </svg>
-            </button>
-          </div>
-        )}
+        {onUndo && <UndoRedo canUndo={canUndo} canRedo={canRedo} onUndo={onUndo} onRedo={onRedo} />}
         {onCut && (
           <div className="tl-tools" role="group" aria-label="Song tools">
             <button

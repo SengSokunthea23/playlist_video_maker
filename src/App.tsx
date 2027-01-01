@@ -15,7 +15,7 @@ import { ExportDialog, type ExportPhase } from "./components/ExportDialog";
 import { ShortPanel } from "./components/ShortPanel";
 import { GradientEditor } from "./components/GradientEditor";
 import { LayerTree, type LayerNode, type Place } from "./components/LayerTree";
-import { TimeField, Timeline, type Track } from "./components/Timeline";
+import { TimeField, Timeline, UndoRedo, type Track } from "./components/Timeline";
 import { ThumbnailDialog } from "./components/ThumbnailDialog";
 import { Field, Group, HexInput, NumberField, Options, Slider, TextRow } from "./components/controls";
 import { EffectsPanel } from "./components/EffectsPanel";
@@ -523,6 +523,31 @@ const FONTS = [
   // Beast: its title and small lines.
   ...[600, 900].map((weight) => ["Montserrat UI", `montserrat-latin-${weight}-normal`, weight] as const),
 ];
+/** Ready texts for the Headline of Focus List, in the order of its rows. */
+const FOCUS_PICKS = {
+  white: ["JK-INSPIRED", "TAE-INSPIRED"],
+  amber: ["EMOTIONAL", "HEARTBREAK", "HEALING", "MEMORIES", "ROMANTIC", "FOCUS", "FOR FAMILY", "SNOWLIGHT"],
+  eyebrow: [
+    "ROMANTIC ORIGINAL SONGS",
+    "SAD ORIGINAL SONGS",
+    "GENTLE HEALING SONGS",
+    "RAINY DAY ORIGINAL SONGS",
+    "SWEET LOVE SONGS",
+    "DEEP STUDY SONGS",
+    "POWER ORIGINAL SONGS",
+    "WINTER ORIGINAL SONGS",
+  ],
+  subtitle: [
+    "ORIGINAL AI K-POP • ROMANTIC MELODIES ♡ COLLECTION • 2026",
+    "ORIGINAL AI K-POP • SONGS FOR LONELY HEARTS ♡ COLLECTION • 2026",
+    "ORIGINAL AI MUSIC • PEACEFUL ♡ COLLECTION • 2026",
+    "ORIGINAL AI K-POP • SOFT & COZY MELODIES ♡ COLLECTION • 2026",
+    "ORIGINAL AI K-POP • SWEET ROMANTIC MELODIES ♡ COLLECTION • 2026",
+    "ORIGINAL AI MUSIC • SOFT & PEACEFUL MELODIES ♡ • 2026",
+    "ORIGINAL AI K-POP • HIGH ENERGY & MOTIVATION ♡ COLLECTION • 2026",
+    "ORIGINAL AI K-POP • COZY WINTER & LOVE SONGS ♡ COLLECTION • 2026",
+  ],
+} as const;
 /** Names of the demo songs in Focus List, which is in English. */
 const FOCUS_DEMO = [
   "The Home That Raised Me",
@@ -658,6 +683,55 @@ const Thumb = ({ scene, look, own }: { scene: Scene; look: Look; own?: { photo: 
 /** No songs yet. */
 const NO_SONGS: Song[] = [];
 
+/** The inputs that are typed in. */
+const TYPED = "input:not([type=radio], [type=checkbox], [type=range], [type=color], [type=file], [type=button])";
+
+/** What Undo brings back of a template's style, besides what each song has of its own. */
+type Style = { look: Look; words: Words; frame?: PhotoFrame; photo: ImageBitmap | null };
+/** One step of Undo: the songs before it, and the style when that is what changed. */
+type Step = { songs: Song[]; style?: Style };
+/** What a song can have of its own, without its photo. */
+const OWN_STYLE = ["look", "words", "frame", "dim", "volume", "fadeIn", "fadeOut"] as const;
+/** The names of the settings that differ between two styles. */
+const styleChanges = (a: Style & { songs: Song[] }, b: Style & { songs: Song[] }) => {
+  const found: string[] = [];
+  const compare = (x: object = {}, y: object = {}, name: string) => {
+    if (x === y) return;
+    for (const key of new Set([...Object.keys(x), ...Object.keys(y)])) {
+      const [v, w] = [x, y].map((part) => (part as Record<string, unknown>)[key]);
+      if (v !== w && JSON.stringify(v) !== JSON.stringify(w)) found.push(`${name}.${key}`);
+    }
+  };
+  compare(a.look, b.look, "look");
+  compare(a.words, b.words, "words");
+  // A new photo starts with a crop of its own: that is not a change of the crop.
+  if (a.photo === b.photo) compare(a.frame, b.frame, "frame");
+  if (a.songs === b.songs) return found;
+  const before = new Map(a.songs.map((s) => [s.id, s]));
+  for (const song of b.songs) {
+    const old = before.get(song.id);
+    if (!old || old === song) continue;
+    compare(old.look, song.look, `${song.id}.look`);
+    compare(old.words, song.words, `${song.id}.words`);
+    if (old.photo === song.photo) compare(old.frame, song.frame, `${song.id}.frame`);
+    for (const key of ["dim", "volume", "fadeIn", "fadeOut"] as const)
+      if (old[key] !== song[key]) found.push(`${song.id}.${key}`);
+  }
+  return found;
+};
+/** The song with the style it had in `before`; its photo stays, with its crop when it is another one. */
+const withStyle = (song: Song, before: Song[]): Song => {
+  const old = before.find((s) => s.id === song.id);
+  if (!old || OWN_STYLE.every((key) => old[key] === song[key])) return song;
+  const next = { ...song, ...Object.fromEntries(OWN_STYLE.map((key) => [key, old[key]])) };
+  return old.photo === song.photo ? next : { ...next, frame: song.frame };
+};
+/** A song of an earlier list, with the photo it has now. */
+const withPhoto = (song: Song, now: Song[]): Song => {
+  const same = now.find((s) => s.id === song.id);
+  return !same || same.photo === song.photo ? song : { ...song, photo: same.photo, frame: same.frame };
+};
+
 /** Whose figure is cut out in Beast: a template's, by its key, or one song's. */
 type FigureTarget = { key: string; song: string | null };
 
@@ -695,34 +769,102 @@ export const App = () => {
     [setSongsIn],
   );
   /**
-   * Undo and redo for the song list (cuts, names, removals, order), as in a video editor. Each
-   * template keeps its own steps, so undoing in one never changes another.
+   * Undo and redo, as in a video editor: for the song list (cuts, names, removals, order) and for
+   * the style and words, of all songs or of one. Each template keeps its own steps, so undoing in
+   * one never changes another.
    */
-  const history = useRef<Record<string, { undo: Song[][]; redo: Song[][] }>>({});
+  const history = useRef<Record<string, { undo: Step[]; redo: Step[] }>>({});
   const [, setSteps] = useState(0);
   const stepsOf = (d: string) => (history.current[d] ??= { undo: [], redo: [] });
-  /** Keeps the list as it is now, before a change, so the change can be undone. */
-  const remember = () => {
-    const steps = stepsOf(designRef.current);
-    // The same list twice is one step: nothing changed between them.
-    if (steps.undo[steps.undo.length - 1] === listsNow.current[designRef.current]) return;
-    steps.undo.push(listsNow.current[designRef.current] ?? []);
-    if (steps.undo.length > 50) steps.undo.shift();
+  const addStep = (d: string, step: Step) => {
+    const steps = stepsOf(d);
+    steps.undo.push(step);
+    if (steps.undo.length > 100) steps.undo.shift();
     steps.redo = [];
     setSteps((n) => n + 1);
   };
+  /** Keeps the list as it is now, before a change, so the change can be undone. */
+  const remember = (d = designRef.current) => {
+    const songs = listsNow.current[d] ?? [];
+    // The same list twice is one step: nothing changed between them.
+    const last = stepsOf(d).undo.at(-1);
+    if (last && !last.style && last.songs === songs) return;
+    addStep(d, { songs });
+  };
+  const ownPhoto = designPhotos[slot] ?? null;
+  /** The style and words as they are now. A change to them is a step by itself: see the effect below. */
+  const styleNow = useRef<Style & { slot: string; songs: Song[] }>(null!);
+  const shown = {
+    slot,
+    songs,
+    look: settings.look,
+    words: settings.words,
+    frame: settings.frames?.[slot],
+    photo: ownPhoto,
+  };
+  styleNow.current ??= shown;
+  /** The next change comes from Undo, Redo or a change that kept its own step. */
+  const kept = useRef(false);
+  const lastEdit = useRef<{ what: string[]; at: number; step: Step | null }>({ what: [], at: 0, step: null });
+  useEffect(() => {
+    const was = styleNow.current;
+    if ((Object.keys(shown) as (keyof typeof shown)[]).every((k) => was[k] === shown[k])) return;
+    styleNow.current = shown;
+    const skip = kept.current || !ready || was.slot !== slot;
+    kept.current = false;
+    if (skip) return;
+    const what = styleChanges(was, shown);
+    if (!what.length) return;
+    const edit = lastEdit.current;
+    const at = Date.now();
+    // One drag of a slider, or one typed word, is one step.
+    const goesOn =
+      at - edit.at < 800 && edit.step === stepsOf(slot).undo.at(-1) && what.every((name) => edit.what.includes(name));
+    const step = goesOn ? edit.step : { songs: was.songs, style: was };
+    if (!goesOn) addStep(slot, step!);
+    lastEdit.current = { what: goesOn ? edit.what : what, at, step };
+  });
+  /** Pictures of deleted image elements, for when Undo brings the element back. */
+  const deletedPics = useRef(new Map<string, Blob>());
   const stepBack = (redo: boolean) => {
     const d = designRef.current;
     const steps = stepsOf(d);
     const [from, to] = redo ? [steps.redo, steps.undo] : [steps.undo, steps.redo];
-    const list = from.pop();
-    if (!list) return;
-    to.push(listsNow.current[d] ?? []);
+    const step = from.pop();
+    if (!step) return;
+    const now = listsNow.current[d] ?? [];
+    // As last drawn: a notice’s Undo runs from an earlier drawing.
+    const drawn = styleNow.current;
+    to.push({ songs: now, style: step.style && drawn });
+    const list = step.style ? now.map((song) => withStyle(song, step.songs)) : step.songs.map((s) => withPhoto(s, now));
+    for (const song of list) if (!song.id.startsWith("demo-") && !now.includes(song)) void storage.saveSong(song);
+    kept.current = true;
     setSongsIn(d, list);
+    const { style } = step;
+    if (style)
+      setSettings((s) => ({
+        ...s,
+        look: style.look,
+        words: style.words,
+        // The crop belongs to the photo it was made for.
+        frames: style.photo === drawn.photo ? { ...s.frames, [d]: style.frame } : s.frames,
+      }));
+    for (const el of [style?.look, ...list.map((s) => s.look)].flatMap((l) => l?.elements ?? [])) {
+      const blob = deletedPics.current.get(el.id);
+      if (blob) void storage.savePicture(`el:${el.id}`, blob);
+    }
     setNotice(null);
     setSteps((n) => n + 1);
   };
-  const ownPhoto = designPhotos[slot] ?? null;
+  /** Undo for the notice of the change just made: one step back, or `other` when more was changed since. */
+  const undoOf = (other: () => void) => {
+    const d = designRef.current;
+    const step = stepsOf(d).undo.at(-1);
+    return () => {
+      if (designRef.current === d && stepsOf(d).undo.at(-1) === step) stepBack(false);
+      else other();
+    };
+  };
   /**
    * The figure that comes with Beast: it needs a cut-out picture, so it does not use the shared
    * photo. Null while it loads; undefined when it could not be loaded.
@@ -931,6 +1073,8 @@ export const App = () => {
     null,
   );
   const saveTimer = useRef<ReturnType<typeof setTimeout>>();
+  /** The songs changed since the last save: several can change at once. */
+  const toSave = useRef(new Set<string>());
   const songsNow = useRef<Song[]>([]);
   const player = usePlayer(songs);
 
@@ -1309,6 +1453,7 @@ export const App = () => {
       // A picture always goes to the template in use; the other templates keep theirs.
       if (!(await setTemplatePhoto(image))) failed.push(image.name);
     }
+    let added = false;
     for (const [i, file] of audio.entries()) {
       setAdding(`Reading song ${i + 1} of ${audio.length}: ${titleFrom(file.name)}`);
       try {
@@ -1321,6 +1466,8 @@ export const App = () => {
           ...(await analyse(blob)),
         };
         void storage.saveSong(song);
+        if (!added) remember(d);
+        added = true;
         // Your first own song replaces the demo songs.
         setSongsIn(d, (current) => [...current.filter((s) => !s.id.startsWith("demo-")), song]);
       } catch {
@@ -1495,10 +1642,13 @@ export const App = () => {
     change: Partial<Pick<Song, "frame" | "dim" | "look" | "words" | "volume" | "fadeIn" | "fadeOut">>,
   ) => {
     setSongs((list) => list.map((s) => (s.id === id ? { ...s, ...change } : s)));
+    toSave.current.add(id);
     clearTimeout(saveTimer.current);
     saveTimer.current = setTimeout(() => {
-      const song = songsNow.current.find((s) => s.id === id);
-      if (song && !id.startsWith("demo-")) void storage.saveSong(song);
+      const changed = toSave.current;
+      toSave.current = new Set();
+      for (const song of Object.values(listsNow.current).flat())
+        if (changed.has(song.id) && !song.id.startsWith("demo-")) void storage.saveSong(song);
     }, 500);
   };
   /** Templates with songs of their own that can be copied here; the copies are independent. */
@@ -1515,6 +1665,7 @@ export const App = () => {
       });
       return next;
     });
+    remember();
     setSongs((current) => [...current.filter((song) => !song.id.startsWith("demo-")), ...copies]);
     setNotice({
       text: `Copied ${copies.length} songs from ${nameOf(from)}. Changing them here changes only this template.`,
@@ -1651,10 +1802,10 @@ export const App = () => {
     setTicked(null);
     setNotice({
       text: gone.length === 1 ? `Removed ${gone[0].title}` : `Removed ${gone.length} songs`,
-      undo: () => {
+      undo: undoOf(() => {
         setSongs(before);
         setNotice(null);
-      },
+      }),
     });
   };
 
@@ -1663,10 +1814,10 @@ export const App = () => {
     setSongs((list) => list.filter((s) => s.id !== song.id));
     setNotice({
       text: `Removed ${song.title}`,
-      undo: () => {
+      undo: undoOf(() => {
         setSongs((list) => [...list.slice(0, index), song, ...list.slice(index)]);
         setNotice(null);
-      },
+      }),
     });
   };
 
@@ -1835,6 +1986,51 @@ export const App = () => {
       patchSong(s.id, { look: rest });
     }
   };
+  /** Songs with a style of their own, which the style for all songs does not reach. */
+  const styled = songs.filter((s) => Object.keys(s.look ?? {}).length > 0 || s.dim !== undefined);
+  /**
+   * Changes the style of several songs at once, and with `newLook` the style for all songs too.
+   * Undo puts back the style, words and crop each song had, in the template this was done in.
+   */
+  const restyle = (text: string, change: (song: Song) => Song, newLook?: Look) => {
+    const at = slot;
+    const lookBefore = look;
+    const before = songs;
+    const apply = (to: (song: Song) => Song, next?: Look) => {
+      const list = (listsNow.current[at] ?? []).map(to);
+      for (const song of list)
+        if (!song.id.startsWith("demo-") && !listsNow.current[at].includes(song)) void storage.saveSong(song);
+      setSongsIn(at, list);
+      if (next)
+        setSettings((s) => (keyOf(s.look) === at ? { ...s, look: next } : { ...s, looks: { ...s.looks, [at]: next } }));
+    };
+    addStep(at, { songs, style: shown });
+    kept.current = true;
+    apply(change, newLook);
+    setNotice({
+      text,
+      undo: undoOf(() => {
+        apply((song) => withStyle(song, before), newLook && lookBefore);
+        setNotice(null);
+      }),
+    });
+  };
+  /** The style in use, of this song or of all songs, becomes the style of every song. Photos and words stay. */
+  const useForAll = () => {
+    const plain = (song: Song): Song =>
+      song.look || song.dim !== undefined ? { ...song, look: undefined, dim: undefined } : song;
+    if (!ownSong) return restyle("Every song now has the style of All songs", plain);
+    const { design: _design, slot: _slot, ...own } = ownSong.look ?? {};
+    const dim = ownSong.dim === undefined ? {} : { dim: ownSong.dim };
+    restyle(`Every song now has the style of “${ownSong.title}”`, plain, { ...look, ...own, ...dim });
+  };
+  /** This song goes back to the style, words and crop of all songs; a photo of its own stays, with its crop. */
+  const followAllSongs = (own: Song) =>
+    restyle(`“${own.title}” follows All songs again`, (song) =>
+      song.id === own.id
+        ? { ...song, look: undefined, dim: undefined, words: undefined, frame: photos[own.id] ? song.frame : undefined }
+        : song,
+    );
   const LIGHT_KEYS: (keyof Look)[] = ["dust", "motion", "camera"];
   const lightOwners = scope === "song" ? [] : ownedBy(LIGHT_KEYS);
   /** The Audio tab changes the song picked on the timeline, or else the one playing now. */
@@ -2047,7 +2243,11 @@ export const App = () => {
   const removeEl = (id: string) => {
     const el = allElements.find((e) => e.id === id);
     setElements(allElements.filter((e) => e.id !== id));
-    if (el?.kind === "image") void storage.savePicture(`el:${id}`, null);
+    if (el?.kind === "image")
+      void storage.loadPicture(`el:${id}`).then((blob) => {
+        if (blob) deletedPics.current.set(id, blob);
+        void storage.savePicture(`el:${id}`, null);
+      });
     setSelEl(null);
   };
   /**
@@ -2285,15 +2485,22 @@ export const App = () => {
       return;
     }
     const target = event.target;
-    if ((target instanceof Element && target.closest("input, textarea, select, [contenteditable]")) || event.altKey)
-      return;
     const key = event.key.toLowerCase();
     const mod = event.ctrlKey || event.metaKey;
-    if (mod && (key === "z" || key === "y")) {
+    // In a text box Ctrl+Z undoes the typing there; after a slider, a switch or a list it undoes here.
+    if (
+      mod &&
+      !event.altKey &&
+      (key === "z" || key === "y") &&
+      !document.querySelector("dialog[open]") &&
+      !(target instanceof Element && target.closest(`${TYPED}, textarea, [contenteditable]`))
+    ) {
       event.preventDefault();
       stepBack(key === "y" || event.shiftKey);
       return;
     }
+    if ((target instanceof Element && target.closest("input, textarea, select, [contenteditable]")) || event.altKey)
+      return;
     if (mod && event.shiftKey && key === "k") {
       event.preventDefault();
       imageInput.current?.click();
@@ -2910,6 +3117,12 @@ export const App = () => {
   const scopeBar = songs.length > 0 && (
     <fieldset className="options scope">
       <legend>Change</legend>
+      <UndoRedo
+        canUndo={stepsOf(slot).undo.length > 0}
+        canRedo={stepsOf(slot).redo.length > 0}
+        onUndo={() => stepBack(false)}
+        onRedo={() => stepBack(true)}
+      />
       <div>
         <label>
           <input type="radio" name="scope" checked={!perSong} onChange={() => setScope("all")} />
@@ -2920,29 +3133,41 @@ export const App = () => {
           <span>This song</span>
         </label>
       </div>
-      {perSong && (
-        <p className="hint">
-          Editing only “{songs[current]?.title}”, the song playing now. The others follow All songs.
-          {(ownSong?.look ||
-            ownSong?.words ||
-            ownSong?.frame ||
-            ownSong?.dim !== undefined ||
-            photos[ownSong?.id ?? ""]) && (
-            <>
-              {" "}
-              <button
-                type="button"
-                onClick={() => {
-                  patchSong(ownSong!.id, { look: undefined, words: undefined, frame: undefined, dim: undefined });
-                  void setSongPhoto(ownSong!, null);
-                }}
-              >
-                Reset to all songs
-              </button>
-            </>
+      <p className="hint">
+        {ownSong
+          ? `Editing only “${ownSong.title}”, the song playing now.`
+          : styled.length === 0
+            ? "Every song has this style."
+            : `${styled.length === 1 ? `“${styled[0].title}” has` : `${styled.length} songs have`} a style of ${styled.length === 1 ? "its" : "their"} own, set with This song.`}
+      </p>
+      <div className="scope-actions">
+        <button
+          type="button"
+          disabled={styled.length === 0}
+          title={
+            styled.length === 0
+              ? "Every song has the same style already"
+              : ownSong
+                ? "Give every song the style of this song. Their photos and words stay."
+                : "Give every song the style of All songs. Their photos and words stay."
+          }
+          onClick={useForAll}
+        >
+          Use for all
+        </button>
+        {ownSong &&
+          (styled.includes(ownSong) ||
+            Object.keys(ownSong.words ?? {}).length > 0 ||
+            (ownSong.frame && !photos[ownSong.id])) && (
+            <button
+              type="button"
+              title="This song goes back to the style and words of All songs. A photo of its own stays."
+              onClick={() => followAllSongs(ownSong)}
+            >
+              Follow All songs
+            </button>
           )}
-        </p>
-      )}
+      </div>
     </fieldset>
   );
 
@@ -4284,8 +4509,8 @@ export const App = () => {
                 }
               }}
               onDelete={deleteSelSong}
-              canUndo={stepsOf(design).undo.length > 0}
-              canRedo={stepsOf(design).redo.length > 0}
+              canUndo={stepsOf(slot).undo.length > 0}
+              canRedo={stepsOf(slot).redo.length > 0}
               onUndo={() => stepBack(false)}
               onRedo={() => stepBack(true)}
               onRename={renameSong}
@@ -4359,6 +4584,7 @@ export const App = () => {
                           id="title"
                           icon="T"
                           label="Title, white part"
+                          picks={FOCUS_PICKS.white}
                           value={focusTitle.white}
                           onChange={(title) => editWords({ title, accent: focusTitle.amber })}
                         />
@@ -4367,6 +4593,7 @@ export const App = () => {
                           icon="T"
                           color="#ffa51f"
                           label="Title, amber part"
+                          picks={FOCUS_PICKS.amber}
                           value={focusTitle.amber}
                           onChange={(accent) => editWords({ title: focusTitle.white, accent })}
                         />
@@ -4415,6 +4642,7 @@ export const App = () => {
                                 ? "Small line above the title"
                                 : "Line below the name"
                         }
+                        picks={vlook.design === "focus" ? FOCUS_PICKS.subtitle : undefined}
                         value={vwords.subtitle}
                         onChange={(subtitle) => editWords({ subtitle })}
                       />
@@ -4445,6 +4673,7 @@ export const App = () => {
                       id="eyebrow"
                       icon="t"
                       label="Small line above the name"
+                      picks={vlook.design === "focus" ? FOCUS_PICKS.eyebrow : undefined}
                       value={vwords.eyebrow}
                       onChange={(eyebrow) => editWords({ eyebrow })}
                     />

@@ -41,6 +41,9 @@ allow video export on secure sites. On Vercel or Netlify the build command is
 - Layers you add have Transform (scale, position, rotate, align) and blend modes
 - Motion: ten moods with one click, twelve kinds of floating lights (petals, hearts, leaves, notes…) with wind
   and colour, and a background that moves slowly or jumps on the bass
+- A style for all songs or one song, with Use for all to give every song the same one
+- Focus List: ready texts to pick from a list for each row of the Headline, or type your own
+- Undo and Redo (Ctrl+Z, Ctrl+Shift+Z) for the style and the words as well as the songs, 100 steps for each template
 - Shortcuts to each section of the settings, and one button that folds them all
 - Full screen preview and a Details window
 - Hide the side panels and the timeline for a bigger preview: tabs at the edges, or Ctrl+\ for all

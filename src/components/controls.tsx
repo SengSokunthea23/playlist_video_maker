@@ -214,6 +214,8 @@ export const TextRow = (props: {
   placeholder?: string;
   /** Colour of the letter in the chip, when the text has a colour of its own. */
   color?: string;
+  /** Ready texts to pick from a list at the end of the row; any other text can still be typed. */
+  picks?: readonly string[];
   onChange: (v: string) => void;
 }) => (
   <label className="textrow" htmlFor={props.id} title={props.label}>
@@ -231,6 +233,27 @@ export const TextRow = (props: {
         onChange={(event) => props.onChange(event.target.value)}
       />
     </span>
+    {props.picks && (
+      <span className="picks">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="m6 9 6 6 6-6" />
+        </svg>
+        <select
+          id={`${props.id}-picks`}
+          aria-label={`${props.label}: pick from the list`}
+          title="Pick from the list"
+          value={props.picks.includes(props.value) ? props.value : ""}
+          onChange={(event) => props.onChange(event.target.value)}
+        >
+          <option value="" disabled hidden>
+            Your own text
+          </option>
+          {props.picks.map((text) => (
+            <option key={text}>{text}</option>
+          ))}
+        </select>
+      </span>
+    )}
   </label>
 );
 
