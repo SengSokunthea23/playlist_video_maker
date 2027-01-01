@@ -6227,6 +6227,21 @@ dialog.uploaddialog {
   white-space: nowrap;
 }
 
+/* Hustle: cut the artist out of a photo */
+.cutphoto {
+  margin-top: 8px;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 600;
+}
+.cutphoto.busy {
+  cursor: default;
+  opacity: 0.6;
+}
+.cutphoto:focus-within {
+  border-color: var(--light);
+}
+
 /* Hustle: a setting that is on or off */
 .switch {
   display: flex;

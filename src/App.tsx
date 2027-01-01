@@ -942,7 +942,11 @@ export const App = () => {
   const shortEnd = useRef<number | null>(null);
   const [ready, setReady] = useState(false);
   const [adding, setAdding] = useState("");
-  const [notice, setNotice] = useState<{ text: string; undo?: () => void } | null>(null);
+  const [notice, setNotice] = useState<{
+    text: string;
+    undo?: () => void;
+    action?: { label: string; run: () => void };
+  } | null>(null);
   // A message goes away by itself after 10 seconds; a new one starts its own 10 seconds.
   useEffect(() => {
     if (!notice) return;
@@ -1455,8 +1459,7 @@ export const App = () => {
     }
   };
   /** Gives this template's background its own picture, or null: the photo, blurred, again. */
-  const setBackdrop = async (file: File | null) => {
-    const d = designRef.current;
+  const setBackdrop = async (file: File | null, d = designRef.current) => {
     if (!file) {
       setBackdrops(({ [d]: _gone, ...rest }) => rest);
       void storage.savePicture(`back:${d}`, null);
@@ -1476,13 +1479,49 @@ export const App = () => {
       const picture = await openPhoto(file).catch(() => null);
       if (picture && !seeThrough(picture)) {
         setNotice({
-          text: `${file.name} has no transparent background, so it would cover the whole picture. Choose a PNG of the artist with the background removed.`,
+          text: `${file.name} still has its background.`,
+          action: { label: "Cut out", run: () => void cutArtist(song, file) },
         });
         return;
       }
       setNotice(null);
     }
     await (song ? setSongBack(song.id, file) : setBackdrop(file));
+  };
+  /** The templates and songs whose artist is being cut out now, by "back:" key. */
+  const [cuttingArtist, setCuttingArtist] = useState<string[]>([]);
+  /** Cuts the artist out of an ordinary photo, in this browser, for Hustle or for one song in it. */
+  const cutArtist = async (song: Song | undefined, photo: File) => {
+    // The template the photo was chosen for, even if another one is opened meanwhile.
+    const d = designRef.current;
+    const key = song ? (`back:song:${song.id}` as const) : (`back:${d}` as const);
+    const put = (file: File | null) => (song ? setSongBack(song.id, file) : setBackdrop(file, d));
+    setCuttingArtist((list) => [...list, key]);
+    setNotice(null);
+    try {
+      const cut = await objectOnly(photo);
+      const before = await storage.loadPicture(key);
+      const name = photo.name.replace(/\.[^.]+$/, "");
+      await put(cut ? new File([cut], `${name}.png`, { type: "image/png" }) : photo);
+      if (before)
+        setNotice({
+          text: "The new cutout is in place.",
+          undo: () => {
+            setNotice(null);
+            void put(new File([before], "cutout.png", { type: before.type }));
+          },
+        });
+    } catch (error) {
+      console.warn("Cut out:", error);
+      setNotice({
+        text:
+          error instanceof Error && error.message === "nothing"
+            ? `No person or object stands out in ${photo.name}. Try another photo.`
+            : `${photo.name} could not be cut out.`,
+      });
+    } finally {
+      setCuttingArtist((list) => list.filter((k) => k !== key));
+    }
   };
   const setBandPhoto = async (file: File | null) => {
     if (!file) {
@@ -5544,6 +5583,8 @@ export const App = () => {
                               : "The background is shown alone"
                         }
                         onPicture={(file) => void setCutout(ownSong, file)}
+                        cutting={cuttingArtist.includes(ownSong ? `back:song:${ownSong.id}` : `back:${slot}`)}
+                        onCut={(file) => void cutArtist(ownSong, file)}
                       />
                     )}
                   </Group>
@@ -6611,6 +6652,11 @@ export const App = () => {
           {notice.undo && (
             <button type="button" onClick={notice.undo}>
               Undo
+            </button>
+          )}
+          {notice.action && (
+            <button type="button" onClick={notice.action.run}>
+              {notice.action.label}
             </button>
           )}
           <button type="button" className="icon" aria-label="Close message" onClick={() => setNotice(null)}>

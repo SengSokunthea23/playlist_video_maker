@@ -35,6 +35,8 @@ export const HustleCutout = ({
   has,
   removable,
   onPicture,
+  cutting,
+  onCut,
 }: Props & {
   /** A small picture of it. */
   chip: React.ReactNode;
@@ -44,6 +46,10 @@ export const HustleCutout = ({
   /** Whether it can be taken away here: one song can only lose a cut-out of its own. */
   removable: boolean;
   onPicture: (file: File | null) => void;
+  /** The artist is being cut out of a photo now. */
+  cutting: boolean;
+  /** Cuts the artist out of an ordinary photo. */
+  onCut: (file: File) => void;
 }) => {
   const frame = cutoutOf(look, tall);
   const move = (change: Partial<typeof frame>) =>
@@ -63,7 +69,7 @@ export const HustleCutout = ({
           <input
             id="add-cutout"
             type="file"
-            accept="image/png,image/webp,image/avif"
+            accept="image/*"
             onChange={(event) => {
               const file = event.target.files?.[0];
               event.target.value = "";
@@ -103,8 +109,22 @@ export const HustleCutout = ({
           </p>
         </>
       ) : (
-        <p className="hint small">Add a transparent PNG of the artist.</p>
+        <p className="hint small">Add a transparent PNG of the artist, or cut one out of an ordinary photo.</p>
       )}
+      <label className={`upload cutphoto${cutting ? " busy" : ""}`} aria-busy={cutting}>
+        <input
+          id="cut-artist"
+          type="file"
+          accept="image/*"
+          disabled={cutting}
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            event.target.value = "";
+            if (file) onCut(file);
+          }}
+        />
+        {cutting ? "Cutting out the artist…" : "Cut out from a photo"}
+      </label>
     </div>
   );
 };

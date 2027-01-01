@@ -42,10 +42,11 @@ allow video export on secure sites. On Vercel or Netlify the build command is
 - Motion: ten moods with one click, twelve kinds of floating lights (petals, hearts, leaves, notes…) with wind
   and colour, and a background that moves slowly or jumps on the bass
 - A style for all songs or one song, with Use for all to give every song the same one
-- Hustle: a still artist in front of a background. Needs a PNG of the artist with a transparent
-  background (Photo > Cutout); without one the background is shown alone. The CTA button turns
-  through four faces at the start of every song and at the end. A pink flash and dark mood, ghost
-  shapes, lightning and a tape look are off until you switch them on in Background mood
+- Hustle: a still artist in front of a background. Photo > Cutout takes a PNG of the artist with a
+  transparent background, or cuts the artist out of an ordinary photo, in the browser; without one
+  the background is shown alone. The CTA button turns through four faces at the start of every song
+  and at the end. A pink flash and dark mood, ghost shapes, lightning and a tape look are off until
+  you switch them on in Background mood
 - Hustle: overlay videos from your computer (lightning, embers, rain) on a black or green background,
   up to four, all the time, every few seconds or at the start of every song
 - Focus List: ready texts to pick from a list for each row of the Headline, or type your own
