@@ -17,6 +17,8 @@ import {
 import { CoverFlow } from "./templates/CoverFlow";
 import { drawFocusBackground, drawFocusLive, drawFocusStatic } from "./templates/FocusList";
 import { drawBeastBackground, drawBeastLive } from "./templates/Beast";
+import type { OverlayClip } from "./overlay";
+import { drawHustleBackground, drawHustleLive } from "./templates/Hustle";
 import { drawPhonkBackground, drawPhonkLive, drawPhonkStatic } from "./templates/PhonkCover";
 import { drawGlassBackground, drawGlassLive, drawGlassStatic } from "./templates/GlassList";
 import {
@@ -74,6 +76,8 @@ export type Scene = {
   opening?: number;
   /** Pictures of the image elements you put on the video, by element id. */
   pictures?: Record<string, Picture>;
+  /** Hustle: the opened overlay videos, by their id. */
+  overlays?: Record<string, OverlayClip>;
   /** A still picture of the design (the thumbnail): every song in the list, none of them playing. */
   still?: boolean;
 };
@@ -220,6 +224,7 @@ export class Renderer {
     // Phonk: one card in the middle, in 16:9 and in 9:16.
     const phonk = settings.look.design === "phonk";
     const beast = settings.look.design === "beast";
+    const hustle = settings.look.design === "hustle";
     // Play Card has its own 9:16 layout: one song card.
     const play = settings.look.design === "play" && settings.layout === "landscape";
     const playTall = settings.look.design === "play" && settings.layout === "portrait";
@@ -269,6 +274,9 @@ export class Renderer {
     } else if (beast) {
       ctx.setTransform(this.scale, 0, 0, this.scale, 0, 0);
       drawBeastBackground(ctx, scene, index, frame - from, clip);
+    } else if (hustle) {
+      ctx.setTransform(this.scale, 0, 0, this.scale, 0, 0);
+      drawHustleBackground(ctx, { scene, index, t, change, local: frame - from, clip });
     } else if (focus) {
       ctx.setTransform(this.scale, 0, 0, this.scale, 0, 0);
       drawFocusBackground(ctx, scene, index, moved);
@@ -296,6 +304,11 @@ export class Renderer {
     // Beast moves all of it with the music, so nothing of it is kept in the overlay.
     if (beast) {
       drawBeastLive(ctx, { scene, index, t, change, local: frame - from, clip });
+      return;
+    }
+    // Hustle keeps its own pictures: only the background changes, and the cut-out stays as it is.
+    if (hustle) {
+      drawHustleLive(ctx, { scene, index, t, change, local: frame - from, clip });
       return;
     }
 

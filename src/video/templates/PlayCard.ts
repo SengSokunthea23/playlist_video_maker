@@ -2,6 +2,7 @@ import type { Scene } from "../renderer";
 import {
   BAND_FILL,
   BEAST_TYPE,
+  HUSTLE_TYPE,
   FOCUS_TYPE,
   GLASS_TYPE,
   PHONK_TYPE,
@@ -214,7 +215,9 @@ export const typeOf = (look: Look): Typography => {
           ? PHONK_TYPE
           : look.design === "beast"
             ? BEAST_TYPE
-            : PLAY_TYPE;
+            : look.design === "hustle"
+              ? HUSTLE_TYPE
+              : PLAY_TYPE;
   const style = (key: "title" | "credit" | "list"): TextStyle =>
     typeof own?.[key] === "object" ? { ...base[key], ...own[key] } : base[key];
   return {

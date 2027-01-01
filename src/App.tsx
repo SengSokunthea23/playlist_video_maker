@@ -43,6 +43,7 @@ import {
   GLASS_TYPE,
   PHONK_TYPE,
   BEAST_TYPE,
+  HUSTLE_TYPE,
   elementsOf,
   TEMPLATES,
   THEMES,
@@ -74,6 +75,7 @@ import type {
   Words,
   ClipMotion,
   LayerClip,
+  OverlayVideo,
   DesignElement,
   ElementKind,
 } from "./types";
@@ -87,6 +89,16 @@ import { autoOf, playLayers, typeOf } from "./video/templates/PlayCard";
 import { titleParts } from "./video/templates/FocusList";
 import { phonkCard, phonkOrder, phonkRects } from "./video/templates/PhonkCover";
 import { BEAST_EFFECTS, beastOf, beastOrder, beastRects } from "./video/templates/Beast";
+import { cutoutOf, cutoutRect, hustleOf, hustleRects, seeThrough } from "./video/templates/Hustle";
+import { OverlayClip, beginOverlays, makeOverlay, overlaysArrived } from "./video/overlay";
+import {
+  HustleColour,
+  HustleCutout,
+  HustleLayout,
+  HustleMotion,
+  HustleOverlays,
+  MOST_OVERLAYS,
+} from "./components/HustlePanel";
 import { PHONK_EFFECTS, beatOf } from "./video/templates/PhonkBeat";
 import { PHONK_COVER_EFFECTS } from "./video/templates/PhonkCoverEffects";
 import { isVideo, soundOf } from "./utils/videoSound";
@@ -101,6 +113,12 @@ const TRACK_INFO: Record<TrackLayer, [string, string]> = {
   photo: ["Photo card", "#30a46c"],
   spectrum: ["Music spectrum", "#8e4ec6"],
   eyebrow: ["Handwritten line", "#d6409f"],
+  mood: ["Background mood", "#e93d82"],
+  ghosts: ["Ghost shapes", "#8b8d98"],
+  lightning: ["Lightning", "#6e56cf"],
+  overlay: ["Overlay videos", "#f76b15"],
+  vhs: ["VHS texture", "#0090a8"],
+  cta: ["CTA button", "#e5484d"],
 };
 /** A clip as it starts when a layer is first given one: there all along, fading in and out. */
 const NEW_CLIP: LayerClip = { start: 0, end: null, in: "fade", out: "fade", dur: 0.8 };
@@ -625,7 +643,19 @@ const PhotoChip = ({ photo }: { photo: ImageBitmap | null }) => {
 
 /** A real frame of the video, small. */
 /** The template designs; each can have its own photo. */
-const DESIGNS = ["classic", "card", "poster", "cover", "sthea", "play", "focus", "glass", "phonk", "beast"] as const;
+const DESIGNS = [
+  "classic",
+  "card",
+  "poster",
+  "cover",
+  "sthea",
+  "play",
+  "focus",
+  "glass",
+  "phonk",
+  "beast",
+  "hustle",
+] as const;
 /** The words a template opens with the first time: its own, never those of the template used before it. */
 const firstWords = (look: Look): Words => ({
   ...DEFAULTS.words,
@@ -660,23 +690,28 @@ const sampleSongs = (kind: string): Song[] =>
     return { id: `sample-${kind}-${i}`, title, blob: new Blob(), frames, levels };
   }));
 
-const Thumb = ({ scene, look, own }: { scene: Scene; look: Look; own?: { photo: ImageBitmap; frame: PhotoFrame } }) => {
+type ThumbOwn = { photo: ImageBitmap; frame: PhotoFrame; cutout?: ImageBitmap };
+const Thumb = ({ scene, look, own }: { scene: Scene; look: Look; own?: ThumbOwn }) => {
   const ref = useRef<HTMLCanvasElement>(null);
   const { songs, photos, band } = scene;
+  const hustle = designOf(look) === "hustle";
+  const backdrop = hustle ? own?.cutout : undefined;
+  const backdrops = hustle ? scene.backdrops : undefined;
   const photo = own?.photo ?? scene.photo;
   const settings = own ? { ...scene.settings, photo: own.frame } : scene.settings;
   useEffect(() => {
     const timer = setTimeout(() => {
       if (!ref.current) return;
       const landscape: Settings = { ...settings, layout: "landscape", look };
-      const at = songs.length > 1 ? songs[0].frames + 90 : 90;
+      // Hustle shows its flash, which is what it is about.
+      const at = hustle ? Math.round((hustleOf(look).start + 0.5) * FPS) : songs.length > 1 ? songs[0].frames + 90 : 90;
       new Renderer(ref.current, 0.25).draw(
-        { settings: landscape, songs, photo, photos, band },
+        { settings: landscape, songs, photo, photos, band, backdrop, backdrops },
         Math.min(at, totalFrames(songs) - 1),
       );
     }, 250);
     return () => clearTimeout(timer);
-  }, [settings, songs, photo, photos, band, look, own]);
+  }, [settings, songs, photo, photos, band, backdrop, backdrops, hustle, look, own]);
   return <canvas ref={ref} width={480} height={270} />;
 };
 
@@ -914,7 +949,9 @@ export const App = () => {
     const timer = setTimeout(() => setNotice(null), 10_000);
     return () => clearTimeout(timer);
   }, [notice]);
-  const [dropping, setDropping] = useState(false);
+  /** Files dragged over the page: songs and photos, or overlay videos over Hustle's settings. */
+  const [dropping, setDropping] = useState<"files" | "overlays" | null>(null);
+  const dropTimer = useRef(0);
   const [exporting, setExporting] = useState(false);
   /** The export goes on in a corner of the page while you do something else. */
   const [exportBack, setExportBack] = useState(false);
@@ -940,7 +977,7 @@ export const App = () => {
   const [renaming, setRenaming] = useState<string | null>(null);
   const renameCancel = useRef(false);
   const [guide, setGuide] = useState(false);
-  const [layer, setLayer] = useState<TextLayer>("title");
+  const [pickedLayer, setLayer] = useState<TextLayer>("title");
   const [fxLayer, setFxLayer] = useState<EffectLayer>("photo");
   const timelineDrag = useRef<{ y: number; h: number } | null>(null);
   /** Widths of the side panels you dragged, in px; null is the usual width. */
@@ -996,6 +1033,7 @@ export const App = () => {
   useEffect(() => {
     if (selEl) document.getElementById("tab-panel")?.scrollTo({ top: 0 });
   }, [selEl]);
+  const [overClips, setOverClips] = useState<Record<string, OverlayClip>>({});
   const [elPics, setElPics] = useState<Record<string, ImageBitmap>>({});
   const elDrag = useRef<{
     mode: "create" | "move" | "resize" | "turn";
@@ -1068,6 +1106,8 @@ export const App = () => {
   const [position, setPosition] = useState(0);
   const canvas = useRef<HTMLCanvasElement>(null);
   const drag = useRef<{ x: number; y: number } | null>(null);
+  /** Hustle: the drag moves the cut-out, not the background. */
+  const cutoutDrag = useRef(false);
   /** Dragging the title or the line below the name in the preview: where it started, and its X and Y then. */
   const textDrag = useRef<{ which: "title" | "credit" | "list"; x: number; y: number; cx: number; cy: number } | null>(
     null,
@@ -1098,7 +1138,10 @@ export const App = () => {
       const saved = await Promise.all(allKeys.map(async (d) => [d, await storage.loadSongs(d)] as const));
       nothingSaved = saved.every(([, list]) => !list);
       // Deleted copies of templates first, so their songs are forgotten too.
-      void storage.pruneCopies(allKeys.filter((k) => k.startsWith("copy-"))).then(() => storage.pruneSongs());
+      void storage
+        .pruneCopies(allKeys.filter((k) => k.startsWith("copy-")))
+        .then(() => storage.pruneSongs())
+        .then(() => storage.pruneOverlays());
       const picture = await (savedPhoto ? openPhoto(savedPhoto).catch(() => null) : Promise.resolve(null)).then(
         async (own) => own ?? openPhoto(await fetchBlob("./demo/background.jpg")),
       );
@@ -1182,6 +1225,40 @@ export const App = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [slot]);
 
+  /** Hustle's overlay videos: opened while the template or one of its songs uses them. */
+  const overIds = [
+    ...new Set(
+      [settings.look, ...songs.map((s) => s.look)].flatMap((l) => l?.hustle?.overlays?.map((o) => o.id) ?? []),
+    ),
+  ].join(" ");
+  const overNow = useRef(overIds);
+  overNow.current = overIds;
+  useEffect(() => {
+    const uses = (id: string) => overNow.current.split(" ").includes(id);
+    setOverClips((all) => {
+      const gone = Object.keys(all).filter((id) => !uses(id));
+      if (!gone.length) return all;
+      // Closed after the picture is drawn without them.
+      setTimeout(() => gone.forEach((id) => !uses(id) && all[id].close()), 500);
+      return Object.fromEntries(Object.entries(all).filter(([id]) => uses(id)));
+    });
+    for (const id of overIds.split(" ").filter(Boolean)) {
+      if (overClips[id]) continue;
+      void storage.loadPicture(`over:${id}`).then(async (blob) => {
+        const clip = blob && (await OverlayClip.open(blob));
+        if (!clip) return;
+        setOverClips((all) => {
+          if (all[id] || !uses(id)) {
+            clip.close();
+            return all;
+          }
+          return { ...all, [id]: clip };
+        });
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [overIds]);
+
   songsNow.current = songs;
   const designFrame = frameOf(slot);
   const sceneSettings = useMemo(() => ({ ...settings, photo: designFrame }), [settings, designFrame]);
@@ -1199,9 +1276,23 @@ export const App = () => {
             bands: songBands,
             panelPicture: panelPics[slot],
             pictures: elPics,
+            overlays: overClips,
           }
         : null,
-    [sceneSettings, songs, shownPhoto, photos, band, backdrops, songBacks, songBands, panelPics, slot, elPics],
+    [
+      sceneSettings,
+      songs,
+      shownPhoto,
+      photos,
+      band,
+      backdrops,
+      songBacks,
+      songBands,
+      panelPics,
+      slot,
+      elPics,
+      overClips,
+    ],
   );
 
   useEffect(() => {
@@ -1379,6 +1470,20 @@ export const App = () => {
       setNotice({ text: `${file.name} could not be opened as a picture.` });
     }
   };
+  /** Gives Hustle, or one song in it, a cut-out; a picture without see-through parts would cover the background. */
+  const setCutout = async (song: Song | undefined, file: File | null) => {
+    if (file) {
+      const picture = await openPhoto(file).catch(() => null);
+      if (picture && !seeThrough(picture)) {
+        setNotice({
+          text: `${file.name} has no transparent background, so it would cover the whole picture. Choose a PNG of the artist with the background removed.`,
+        });
+        return;
+      }
+      setNotice(null);
+    }
+    await (song ? setSongBack(song.id, file) : setBackdrop(file));
+  };
   const setBandPhoto = async (file: File | null) => {
     if (!file) {
       setBand(null);
@@ -1410,7 +1515,8 @@ export const App = () => {
     const loop = () => {
       id = requestAnimationFrame(loop);
       const now = frame();
-      if (!latest.current || (now === shown && drawn === latest.current)) return;
+      if (!latest.current || (now === shown && drawn === latest.current && !overlaysArrived(latest.current))) return;
+      beginOverlays(latest.current);
       renderer.draw(latest.current, now);
       if (now !== shown) setPosition(now);
       shown = now;
@@ -2052,7 +2158,7 @@ export const App = () => {
   // These move their background themselves.
   const cameraFits =
     !isCardRow(vlook) &&
-    !["phonk", "beast"].includes(vlook.design ?? "") &&
+    !["phonk", "beast", "hustle"].includes(vlook.design ?? "") &&
     !(vlook.design === "play" && portrait && vlook.tall === "card");
   const sameParts = (a: object = {}, b: object = {}) => {
     const [x, y] = [a, b].map((part) => JSON.stringify(Object.entries(part).sort()));
@@ -2090,14 +2196,50 @@ export const App = () => {
     ownSong ? patchSong(ownSong.id, { look: { ...ownSong.look, ...change } }) : setLook(change);
   /** Phonk: how the cover and the background move with the music. */
   const editBeat = (change: NonNullable<Look["phonk"]>) => editLook({ phonk: { ...vlook.phonk, ...change } });
+  /** Hustle: its moods, effects, button, cut-out and waveform. */
+  const editHustle = (change: NonNullable<Look["hustle"]>) => editLook({ hustle: { ...vlook.hustle, ...change } });
   /** Beast: how it moves and shines, its figure and its layers. */
   const editBeast = (change: NonNullable<Look["beast"]>) => editLook({ beast: { ...vlook.beast, ...change } });
   const vtype: Typography = typeOf(vlook);
   const play = vlook.design === "play";
   const phonk = vlook.design === "phonk";
   const beast = vlook.design === "beast";
+  const hustle = vlook.design === "hustle";
   /** Templates that show one song, not a list, and have their own 16:9 and 9:16. */
-  const solo = phonk || beast;
+  const solo = phonk || beast || hustle;
+  /** The text whose style is shown; Hustle has no small line. */
+  const layer: TextLayer = hustle && pickedLayer === "credit" ? "title" : pickedLayer;
+  /** Adds videos from the computer to Hustle's overlays; each file is kept once, under its own id. */
+  const addOverlays = async (files: File[]) => {
+    const now = vlook.hustle?.overlays ?? [];
+    const room = Math.max(0, MOST_OVERLAYS - now.length);
+    const added: OverlayVideo[] = [];
+    const wrong: string[] = [];
+    for (const file of files.slice(0, room)) {
+      const tell = (part: number) => setNotice({ text: `Preparing ${file.name}… ${Math.round(part * 100)}%` });
+      tell(0);
+      let told = 0;
+      const made = await makeOverlay(file, (part) => {
+        if (part - told < 0.05) return;
+        told = part;
+        tell(part);
+      });
+      if (!made) {
+        wrong.push(file.name);
+        continue;
+      }
+      const id = crypto.randomUUID();
+      await storage.savePicture(`over:${id}`, made);
+      added.push({ id, name: file.name.replace(/\.[^.]+$/, ""), when: "always", strength: 0.8 });
+    }
+    if (added.length) editHustle({ overlays: [...now, ...added] });
+    if (wrong.length) setNotice({ text: `${wrong.join(", ")} could not be opened as a video in this browser.` });
+    else if (files.length > room)
+      setNotice({ text: `Hustle can have ${MOST_OVERLAYS} overlay videos. Take one away to add another.` });
+    else setNotice(null);
+  };
+  /** Hustle's cut-out: this song's own, or the template's. */
+  const cutout = (ownSong && songBacks[ownSong.id]) || backdrops[slot] || null;
   /** The settings layer a node of the layers panel belongs to. */
   const selOf = (id: string): EffectLayer | null =>
     id === "photo" || id === "photo-image"
@@ -2874,6 +3016,54 @@ export const App = () => {
       ],
     },
   ];
+  /** Hustle, 16:9 and 9:16: its layers, front first. The moods, shapes and lightning are always behind the cut-out. */
+  const hustleNodes: LayerNode[] = [
+    {
+      id: "page",
+      name: `Hustle · ${layout === "portrait" ? "1080 × 1920" : "1920 × 1080"}`,
+      kind: "frame",
+      children: [
+        ...[...shownElements]
+          .reverse()
+          .filter((e) => !e.behind)
+          .map(elementNode),
+        { id: "title", name: vwords.title || "Title", kind: "text", hide: "title", edit: vwords.title },
+        ...(soloSong
+          ? [
+              {
+                id: `song-${soloSong.id}`,
+                name: `Now playing: ${soloSong.title}`,
+                kind: "text" as const,
+                hide: "list",
+                edit: soloSong.title,
+              },
+            ]
+          : []),
+        { id: "cta", name: "CTA button", kind: "shape", hide: "cta" },
+        { id: "spectrum", name: "Waveform", kind: "shape", hide: "spectrum" },
+        { id: "overlay", name: "Overlay videos", kind: "image", hide: "overlay" },
+        ...(vlook.hustle?.vhs ? [{ id: "vhs", name: "VHS texture", kind: "shape" as const, hide: "vhs" }] : []),
+        { id: "panel", name: cutout ? "Cutout" : "Cutout (none yet)", kind: "image", hide: "panel" },
+        {
+          id: "lights",
+          name: "Behind the cutout",
+          kind: "group",
+          children: [...shownElements]
+            .reverse()
+            .filter((e) => e.behind)
+            .map(elementNode),
+        },
+        ...(vlook.hustle?.lightning
+          ? [{ id: "lightning", name: "Lightning", kind: "shape" as const, hide: "lightning" }]
+          : []),
+        ...(vlook.hustle?.ghosts
+          ? [{ id: "ghosts", name: "Ghost shapes", kind: "shape" as const, hide: "ghosts" }]
+          : []),
+        ...(vlook.hustle?.mood ? [{ id: "mood", name: "Background mood", kind: "shape" as const, hide: "mood" }] : []),
+        { id: "photo", name: "Background", kind: "image", hide: "photo" },
+      ],
+    },
+  ];
   /** Glass List 16:9: its layers, front first. */
   const glassWide = vlook.design === "glass" && layout === "landscape";
   const glassNodes: LayerNode[] = [
@@ -2938,7 +3128,9 @@ export const App = () => {
       ? phonkRects(boxSettings, soloSong?.title)
       : beast
         ? beastRects(boxSettings, soloSong?.title)
-        : null;
+        : hustle
+          ? hustleRects(boxSettings, soloSong?.title)
+          : null;
   /** The part's layer in Layers: Phonk and Beast show the name of the song playing. */
   const partNode = (id: GlassPart) => (solo && id === "list" && soloSong ? `song-${soloSong.id}` : id);
   const glassAt = (x: number, y: number): GlassPart | null =>
@@ -2966,7 +3158,9 @@ export const App = () => {
     ? { title: "Name", credit: "Corner line", list: "Song name" }
     : beast
       ? { title: "Title", credit: "Small line", list: "Song name" }
-      : { title: "Title", credit: "Line at the bottom", list: "Song list and glass" };
+      : hustle
+        ? { title: "Title", credit: "Small line", list: "Now playing" }
+        : { title: "Title", credit: "Line at the bottom", list: "Song list and glass" };
   /** Phonk and Beast keep the places of their texts in 9:16 apart from those in 16:9. */
   const tallText = solo && layout === "portrait";
   const glassXY = (part: GlassPart) => {
@@ -3210,7 +3404,7 @@ export const App = () => {
       <Thumb
         scene={{ ...scene, settings: { ...settings, words: cardWords }, songs: cardSongs, photo: cardPhoto }}
         look={cardLook}
-        own={{ photo: cardPhoto, frame: frameOf(d) }}
+        own={{ photo: cardPhoto, frame: frameOf(d), cutout: backdrops[d] }}
       />
     );
     return { d, here, label, id, picture };
@@ -3422,7 +3616,9 @@ export const App = () => {
               ? phonkNodes
               : beast
                 ? beastNodes
-                : [],
+                : hustle
+                  ? hustleNodes
+                  : [],
     ),
   ];
   /** A template layer locked by itself or with a group it is in. */
@@ -3449,7 +3645,9 @@ export const App = () => {
                 ? phonkNodes
                 : beast
                   ? beastNodes
-                  : [],
+                  : hustle
+                    ? hustleNodes
+                    : [],
         false,
       ) ?? false
     );
@@ -3555,18 +3753,34 @@ export const App = () => {
     </Group>
   );
 
+  /** Whether a drag is over Hustle's settings, where videos become overlays and not songs. */
+  const overSettings = (event: React.DragEvent) =>
+    hustle && !home && Boolean((event.target as Element).closest?.("aside.right"));
+
   return (
     <div
       className="app"
       onDragOver={(event) => {
         event.preventDefault();
-        setDropping(true);
+        // Only files from the computer, not a text or a picture of the page itself.
+        if (!event.dataTransfer.types.includes("Files")) return;
+        setDropping(overSettings(event) ? "overlays" : "files");
+        // This comes again and again while files are held over the page; when it stops, they are gone.
+        clearTimeout(dropTimer.current);
+        dropTimer.current = window.setTimeout(() => setDropping(null), 1200);
       }}
-      onDragLeave={(event) => event.currentTarget === event.target && setDropping(false)}
+      onDragLeave={(event) => {
+        // Out of the window, or stopped with Esc; not from one part of the page to another.
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDropping(null);
+      }}
       onDrop={(event) => {
         event.preventDefault();
-        setDropping(false);
-        void addFiles(event.dataTransfer.files);
+        clearTimeout(dropTimer.current);
+        setDropping(null);
+        const files = [...event.dataTransfer.files];
+        const videos = overSettings(event) ? files.filter((f) => isVideo(f) || f.type.startsWith("video/")) : [];
+        if (videos.length) void addOverlays(videos);
+        else if (files.length) void addFiles(files);
       }}
     >
       <header>
@@ -3758,7 +3972,7 @@ export const App = () => {
                 />
               ) : solo ? (
                 <LayerTree
-                  nodes={phonk ? phonkNodes : beastNodes}
+                  nodes={phonk ? phonkNodes : beast ? beastNodes : hustleNodes}
                   active={selEl ? `el:${selEl}` : activeNode}
                   hidden={[...(vlook.hidden ?? []), ...hiddenElements]}
                   onSelect={(node) => {
@@ -3766,7 +3980,24 @@ export const App = () => {
                     if (["title", "credit"].includes(node.id) || node.id.startsWith("song-")) setTab("Text");
                     else if (!node.id.startsWith("el:")) {
                       setTab("Design");
-                      // The effects of the cover or of the background come into view.
+                      // The settings of the layer come into view.
+                      if (hustle) {
+                        const part = (
+                          {
+                            panel: "hustle-cutout",
+                            photo: "add-photo",
+                            spectrum: "hustle-wave",
+                            cta: "hustle-cta",
+                            overlay: "hustle-overlays",
+                            vhs: "hustle-vhs",
+                            ghosts: "hustle-ghosts",
+                            lightning: "hustle-lightning",
+                            mood: "hustle-mood",
+                          } as Record<string, string>
+                        )[node.id];
+                        if (part) setTimeout(() => showPart(part), 60);
+                        return;
+                      }
                       const group = beast
                         ? node.id === "panel"
                           ? "add-photo"
@@ -3804,8 +4035,8 @@ export const App = () => {
                 />
               ) : (
                 <p className="empty">
-                  Layers are for Play Card, Focus List and Glass List in YouTube 16:9, and for Phonk and Beast. Choose
-                  one in Templates to edit it layer by layer, as in Figma.
+                  Layers are for Play Card, Focus List and Glass List in YouTube 16:9, and for Phonk, Beast and Hustle.
+                  Choose one in Templates to edit it layer by layer, as in Figma.
                 </p>
               ))}
 
@@ -4197,7 +4428,17 @@ export const App = () => {
                       if (hit !== "photo") return;
                     }
                     // A locked photo stays where it is.
-                    if (isLocked(solo ? "panel" : "photo")) return;
+                    // Hustle: the cut-out where it stands, and the background beside it.
+                    const at = hustle && cutout ? cutoutRect(cutout, vlook, portrait) : null;
+                    const onCutout =
+                      at !== null &&
+                      !vlook.hidden?.includes("panel") &&
+                      p.x * 1.5 >= at.x &&
+                      p.x * 1.5 <= at.x + at.w &&
+                      p.y * 1.5 >= at.y;
+                    if (isLocked(hustle ? (onCutout ? "panel" : "photo") : solo ? "panel" : "photo")) return;
+                    cutoutDrag.current = onCutout;
+                    if (hustle) pick(onCutout ? "panel" : "photo");
                     capture(event);
                     drag.current = { x: event.clientX, y: event.clientY };
                   }}
@@ -4257,6 +4498,12 @@ export const App = () => {
                     const dx = (event.clientX - last.x) / rect.width / (card?.w ?? 1);
                     const dy = (event.clientY - last.y) / rect.height / (card?.h ?? 1);
                     drag.current = { x: event.clientX, y: event.clientY };
+                    if (hustle && cutoutDrag.current) {
+                      const at = cutoutOf(vlook, portrait);
+                      const to = { ...at, x: clamp(at.x + dx), y: clamp(at.y + dy) };
+                      editHustle(portrait ? { cutTall: to } : { cut: to });
+                      return;
+                    }
                     const aspect = card ? 1 : layout === "portrait" ? 9 / 16 : 16 / 9;
                     const own = songs[current];
                     const shown = (own && photos[own.id]) || shownPhoto;
@@ -4602,7 +4849,7 @@ export const App = () => {
                       <TextRow
                         id="title"
                         icon="T"
-                        label={phonk ? "Name on the card" : "Artist or playlist name"}
+                        label={phonk ? "Name on the card" : hustle ? "Title" : "Artist or playlist name"}
                         value={vwords.title}
                         onChange={(title) => editWords({ title })}
                       />
@@ -4628,7 +4875,7 @@ export const App = () => {
                       </>
                     )}
                   </div>
-                  {!(play && portrait) && (
+                  {!(play && portrait) && !hustle && (
                     <div className={play && !portrait ? "textxy" : "textone"}>
                       <TextRow
                         id="subtitle"
@@ -4749,7 +4996,9 @@ export const App = () => {
                       value={layer}
                       options={
                         solo
-                          ? TEXT_LAYERS.map(([id]) => [id, GLASS_NAMES[id]] as const)
+                          ? TEXT_LAYERS.filter(([id]) => !hustle || id !== "credit").map(
+                              ([id]) => [id, GLASS_NAMES[id]] as const,
+                            )
                           : focusWide || glassWide
                             ? TEXT_LAYERS.map(
                                 ([id, name]) =>
@@ -4774,7 +5023,7 @@ export const App = () => {
                           ? layer === "credit"
                             ? "Vast Shadow"
                             : "Tilt Warp"
-                          : beast
+                          : beast || hustle
                             ? "Montserrat"
                             : phonk || (glassWide && layer === "credit")
                               ? "Inter"
@@ -5036,7 +5285,9 @@ export const App = () => {
                                   ? PHONK_TYPE
                                   : beast
                                     ? BEAST_TYPE
-                                    : PLAY_TYPE,
+                                    : hustle
+                                      ? HUSTLE_TYPE
+                                      : PLAY_TYPE,
                           })
                         }
                       >
@@ -5136,6 +5387,11 @@ export const App = () => {
                 )}
                 {show("photo") && (
                   <Group title={beast ? "Figure" : "Photo"}>
+                    {hustle && (
+                      <div className="subhead">
+                        <span>Background</span>
+                      </div>
+                    )}
                     <div className="fillrow">
                       <PhotoChip photo={(ownSong && photos[ownSong.id]) || shownPhoto} />
                       <span>
@@ -5272,9 +5528,29 @@ export const App = () => {
                         ? "Replace gives only this song its own photo."
                         : `Replace changes the photo of ${nameOf(slot)} only. ${beast ? "Drag the figure to move it; Size brings its head higher." : "Drag the preview to move it."}`}
                     </p>
+                    {hustle && (
+                      <HustleCutout
+                        look={vlook}
+                        tall={portrait}
+                        onChange={editHustle}
+                        chip={<PhotoChip photo={cutout} />}
+                        has={Boolean(cutout)}
+                        removable={!ownSong || Boolean(songBacks[ownSong.id])}
+                        own={
+                          ownSong && songBacks[ownSong.id]
+                            ? ownSong.title
+                            : cutout
+                              ? `${nameOf(slot)} only`
+                              : "The background is shown alone"
+                        }
+                        onPicture={(file) => void setCutout(ownSong, file)}
+                      />
+                    )}
                   </Group>
                 )}
-                {show(null) && (
+                {hustle && hustleOf(vlook).mood && <HustleColour look={vlook} tall={portrait} onChange={editHustle} />}
+                {hustle && <HustleLayout look={vlook} tall={portrait} onChange={editHustle} />}
+                {show(null) && !hustle && (
                   <Group title="Colour">
                     {glassWide && (
                       <p className="hint small">
@@ -5831,6 +6107,10 @@ export const App = () => {
                     </button>
                   </Group>
                 )}
+                {hustle && (
+                  <HustleOverlays look={vlook} onChange={editHustle} onAdd={(files) => void addOverlays(files)} />
+                )}
+                {hustle && <HustleMotion look={vlook} tall={portrait} onChange={editHustle} />}
                 {show(null) && beast && (
                   <Group title="Movement and dust">
                     <div id="beast-moves" className="beat">
@@ -6338,7 +6618,17 @@ export const App = () => {
           </button>
         </div>
       )}
-      {dropping && <div className="drop">Drop songs or a photo</div>}
+      {dropping && (
+        <div
+          className={`drop ${dropping}`}
+          style={dropping === "overlays" && widths.right ? { width: widths.right } : undefined}
+        >
+          <p>
+            {dropping === "overlays" ? "Drop overlay videos" : "Drop songs or a photo"}
+            {hustle && !home && dropping === "files" && <small>For overlay videos, drop them on the right side</small>}
+          </p>
+        </div>
+      )}
       {home && (
         <Home
           projects={projects}

@@ -13,6 +13,7 @@ import {
   getFirstEncodableVideoCodec,
 } from "mediabunny";
 import { FPS, decode, plain, songGain } from "./audio";
+import { drawWhole, ownOverlays } from "./overlay";
 import { Renderer, type Scene, sizeOf, totalFrames } from "./renderer";
 
 const RATE = 48000; // divides evenly by 24 fps, so sound and picture never drift
@@ -186,8 +187,18 @@ export const exportSound = async ({
   return writable ? null : new Blob([memory.buffer!], { type: wav ? "audio/wav" : "audio/mp4" });
 };
 
-/** Makes the video inside the browser. Returns the file, or null if it was written straight to disk. */
-export const exportVideo = async ({
+/** Makes the video inside the browser, with overlay videos of its own. */
+export const exportVideo = async (options: ExportOptions) => {
+  const { scene, close } = await ownOverlays(options.scene);
+  try {
+    return await makeVideo({ ...options, scene });
+  } finally {
+    close();
+  }
+};
+
+/** Makes the video. Returns the file, or null if it was written straight to disk. */
+const makeVideo = async ({
   scene,
   height,
   from,
@@ -288,7 +299,7 @@ export const exportVideo = async ({
       const after = Math.ceil(((stop - from) * fps) / FPS - 1e-9);
       for (let n = first; n < after; n++) {
         signal.throwIfAborted();
-        renderer.draw(scene, from + (n * FPS) / fps);
+        await drawWhole(scene, () => renderer.draw(scene, from + (n * FPS) / fps));
         await video.add(n / fps, 1 / fps);
         count.drawn++;
         if (sharing?.() && !document.hidden) await nextTurn();

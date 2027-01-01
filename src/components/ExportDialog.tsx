@@ -18,6 +18,7 @@ import {
   videoBitrate,
 } from "../video/exporter";
 import { drawCover, loadCoverPictures } from "../video/cover";
+import { drawWhole, ownOverlays } from "../video/overlay";
 import { TALL, THUMB, exportScale } from "../video/thumbnail";
 import { keyOf } from "../video/themes";
 import * as storage from "../utils/storage";
@@ -199,8 +200,10 @@ export const ExportDialog = (props: Props) => {
     if (covering) return;
     let live = true;
     void loadCoverPictures(slot).then((pictures) => {
-      if (live && preview.current)
-        drawCover(preview.current, scene, storage.loadThumb(slot), pictures, portrait, portrait ? 0.25 : 0.375);
+      void drawWhole(scene, () => {
+        if (live && preview.current)
+          drawCover(preview.current, scene, storage.loadThumb(slot), pictures, portrait, portrait ? 0.25 : 0.375);
+      });
     });
     return () => {
       live = false;
@@ -211,7 +214,10 @@ export const ExportDialog = (props: Props) => {
   const coverFile = async () => {
     const out = document.createElement("canvas");
     const k = portrait ? 1 : exportScale("3x", THUMB.w, THUMB.h);
-    drawCover(out, scene, storage.loadThumb(slot), await loadCoverPictures(slot), portrait, k);
+    const pictures = await loadCoverPictures(slot);
+    const own = await ownOverlays(scene);
+    await drawWhole(own.scene, () => drawCover(out, own.scene, storage.loadThumb(slot), pictures, portrait, k));
+    own.close();
     return new Promise<Blob | null>((resolve) => out.toBlob(resolve, "image/jpeg", 0.93));
   };
 

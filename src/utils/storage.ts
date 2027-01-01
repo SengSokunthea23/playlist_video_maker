@@ -142,6 +142,8 @@ type PictureKey =
   /** The whole photo that a cut-out figure was made from. */
   | `whole:${string}`
   | `el:${string}`
+  /** A video laid over the picture, by its own id. */
+  | `over:${string}`
   | `back:${string}`
   | `panel:${string}`
   | `band:${string}`;
@@ -217,6 +219,17 @@ export const pruneCopies = async (keep: string[]) => {
     const m = /^(?:order|photo|whole|back|panel|thumb-photo|thumb-back|thumb-local):(copy-[\w-]+)$/.exec(key);
     if (m && !keep.includes(m[1])) await run("readwrite", (s) => s.delete(key));
   }
+};
+/** Forgets overlay videos that no template, saved template or song uses any more: removed in an earlier visit. */
+export const pruneOverlays = async () => {
+  const keys = ((await run<IDBValidKey[]>("readonly", (s) => s.getAllKeys())) ?? []).map(String);
+  const files = keys.filter((key) => key.startsWith("over:"));
+  if (!files.length) return;
+  const looks: unknown[] = [read(SETTINGS), read(TEMPLATES)];
+  for (const key of keys.filter((k) => k.startsWith("song:")))
+    looks.push((await run<Song | undefined>("readonly", (s) => s.get(key)))?.look);
+  const used = JSON.stringify(looks);
+  for (const key of files) if (!used.includes(`"${key.slice(5)}"`)) await run("readwrite", (s) => s.delete(key));
 };
 /** Forgets songs that no template lists any more: removed in an earlier visit. */
 export const pruneSongs = async () => {

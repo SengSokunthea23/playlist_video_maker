@@ -65,7 +65,8 @@ export type Look = {
   camera?: Partial<Camera>;
   dim: number;
   /** Which layout draws the video. Without it: the classic one. */
-  design?: "classic" | "card" | "poster" | "cover" | "sthea" | "play" | "focus" | "glass" | "phonk" | "beast";
+  design?:
+    "classic" | "card" | "poster" | "cover" | "sthea" | "play" | "focus" | "glass" | "phonk" | "beast" | "hustle";
   /**
    * A duplicated template: the key its songs, photo, look and words are kept under, so it changes
    * independently of the template it was copied from. Without it, the key is the design.
@@ -133,11 +134,58 @@ export type Look = {
     /** Its layers, front first, when moved in Layers. Without it: BEAST_ORDER. */
     order?: BeastPart[];
   };
+  /** Hustle: its background moods, effects, button, cut-out and waveform. Without them: HUSTLE. */
+  hustle?: {
+    mood?: boolean;
+    /** How far the background goes from as it is, 0–1. */
+    strength?: number;
+    /** Seconds of one loop (2–8), and when in the video the first one starts. */
+    loop?: number;
+    start?: number;
+    /** #rrggbb: the flash's midtones and its highlights. */
+    pink?: string;
+    yellow?: string;
+    /** How dark the dark mood is, 0–1. */
+    dark?: number;
+    /** The cut-out gets darker and lighter with the background. */
+    cutLight?: boolean;
+    ghosts?: boolean;
+    lightning?: boolean;
+    vhs?: boolean;
+    /** When in the video the tape texture comes in, in seconds. */
+    vhsStart?: number;
+    cta?: CtaWhen;
+    /** The texts of the button's four faces. */
+    faces?: string[];
+    /** Videos with a black or green background laid over the picture, in the order they are drawn. */
+    overlays?: OverlayVideo[];
+    /** The cut-out's place and size in 16:9 and in 9:16. */
+    cut?: PhotoFrame;
+    cutTall?: PhotoFrame;
+    /** The waveform's place and size in 16:9 and in 9:16. */
+    wave?: Partial<WavePlace>;
+    waveTall?: Partial<WavePlace>;
+  };
   /** Play Card 9:16 only: an album poster, or one song card. Without it: "album". */
   tall?: "card" | "album";
   /** Cover flow and STHEA AI Song only: background lights that jump with the music. Without it: "strong". */
   lights?: "off" | "soft" | "strong";
 };
+/** Hustle: a video laid over the picture. Its file is kept under its id. */
+export type OverlayVideo = {
+  id: string;
+  name: string;
+  /** All the time in a loop, once with every flash of the background, or once at the start of every song. */
+  when: "always" | "flash" | "songs";
+  /** Over the cut-out too, not only behind it. */
+  front?: boolean;
+  /** 0–2: 1 is as in the video. */
+  strength: number;
+};
+/** Hustle: when the button shows: at the start of every song and before the end, only at the start, at both, or never. */
+export type CtaWhen = "songs" | "start" | "ends" | "off";
+/** Hustle: the middle of the waveform, 0–1 across and down the video, and its size. */
+export type WavePlace = { x: number; y: number; size: number };
 /** Beast: an effect that comes with the bass. */
 export type BeastEffect = "shake" | "lines" | "wave" | "slam" | "beams" | "flash";
 /** Beast's layers that can go in front of or behind each other: song name, figure, dust, small line, title. */
@@ -315,8 +363,10 @@ export type DesignElement = {
 
 /** How a layer comes in or goes out on the timeline. */
 export type ClipMotion = "none" | "fade" | "up" | "down" | "left" | "right" | "zoom";
-/** The Play Card layers that have a track on the timeline. */
-export type TrackLayer = "title" | "credit" | "list" | "panel" | "photo" | "spectrum" | "eyebrow";
+/** Hustle's own layers, besides those it shares with the other templates. */
+export type HustleLayer = "overlay" | "mood" | "ghosts" | "lightning" | "vhs" | "cta";
+/** The layers of a template that have a track on the timeline. */
+export type TrackLayer = "title" | "credit" | "list" | "panel" | "photo" | "spectrum" | "eyebrow" | HustleLayer;
 /** A track on the timeline: a template's layer, or an element you drew ("el:" and its id). */
 export type TrackId = TrackLayer | `el:${string}`;
 /**
@@ -326,7 +376,8 @@ export type TrackId = TrackLayer | `el:${string}`;
 export type LayerClip = { start: number; end: number | null; in: ClipMotion; out: ClipMotion; dur: number };
 /** The Play Card layers that can be hidden. */
 /** Layers hidden with the eye: Play Card's, and Focus List's handwritten line ("eyebrow"). */
-export type PlayLayer = "photo" | "spectrum" | "panel" | "title" | "credit" | "list" | "band" | "eyebrow" | "accent";
+export type PlayLayer =
+  "photo" | "spectrum" | "panel" | "title" | "credit" | "list" | "band" | "eyebrow" | "accent" | HustleLayer;
 /** The Play Card layers that take effects. */
 export type EffectLayer = "photo" | "panel" | "title" | "list";
 

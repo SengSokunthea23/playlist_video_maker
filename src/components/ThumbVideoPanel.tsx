@@ -193,7 +193,11 @@ export const ThumbVideoPanel = ({
             checked={!tv.hideList}
             onChange={(event) => onChange({ hideList: !event.target.checked || undefined })}
           />
-          <span>{design === "phonk" || design === "beast" ? "Show the song name" : "Show the song list"}</span>
+          <span>
+            {design === "phonk" || design === "beast" || design === "hustle"
+              ? "Show the song name"
+              : "Show the song list"}
+          </span>
         </label>
       </Group>
       <Group title="Colour">

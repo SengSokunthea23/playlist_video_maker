@@ -31,7 +31,7 @@ export const tracksOf = (look: Look, layout: Settings["layout"]): [TrackLayer, s
   const wide = layout === "landscape";
   const { design } = look;
   if (design === "play" && wide) {
-    const names: Record<TrackLayer, string> = {
+    const names: Partial<Record<TrackLayer, string>> = {
       title: "Title",
       credit: "Line below the name",
       list: "Song list",
@@ -40,7 +40,7 @@ export const tracksOf = (look: Look, layout: Settings["layout"]): [TrackLayer, s
       spectrum: "Music spectrum",
       eyebrow: "Handwritten line",
     };
-    return PLAY_TRACKS.map((id) => [id, names[id]]);
+    return PLAY_TRACKS.map((id) => [id, names[id] ?? id]);
   }
   if (design === "play")
     return (look.tall ?? "album") === "album"
@@ -79,6 +79,25 @@ export const tracksOf = (look: Look, layout: Settings["layout"]): [TrackLayer, s
       ["eyebrow", "Dust"],
       ["photo", "Glow"],
     ];
+  if (design === "hustle") {
+    // The effects it draws itself have a track only while they are on.
+    const all: [TrackLayer, string][] = [
+      ["title", "Title"],
+      ["list", "Now playing"],
+      ["cta", "CTA button"],
+      ["spectrum", "Waveform"],
+      ["overlay", "Overlay videos"],
+      ["vhs", "VHS texture"],
+      ["panel", "Cutout"],
+      ["lightning", "Lightning"],
+      ["ghosts", "Ghost shapes"],
+      ["mood", "Background mood"],
+      ["photo", "Background"],
+    ];
+    return all.filter(
+      ([id]) => (id !== "mood" && id !== "vhs" && id !== "lightning" && id !== "ghosts") || look.hustle?.[id],
+    );
+  }
   if (design === "glass" && wide)
     return [
       ["title", "Title"],

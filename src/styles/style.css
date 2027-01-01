@@ -841,11 +841,31 @@ pre {
   inset: 0;
   display: grid;
   place-items: center;
-  background: #1e1e1ee6;
+  /* Over the toolbar, the timeline and the tabs at the edges. */
+  z-index: 100;
+  background: #1e1e1ef2;
   border: 2px dashed var(--light);
   font-size: 32px;
   font-weight: 700;
+  text-align: center;
   pointer-events: none;
+}
+.drop p {
+  margin: 0;
+  padding: 0 24px;
+}
+.drop small {
+  display: block;
+  margin-top: 10px;
+  font-size: 15px;
+  font-weight: 400;
+  color: var(--quiet);
+}
+/* Over Hustle's settings: only that side is the place to drop. */
+.drop.overlays {
+  left: auto;
+  width: 280px;
+  font-size: 22px;
 }
 
 @media (max-width: 1100px) {
@@ -3063,6 +3083,10 @@ body.resizing-rows * {
   margin-left: auto;
 }
 .tl-hint {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   margin-left: auto;
   font-size: 11px;
   color: var(--faint);
@@ -6188,4 +6212,34 @@ dialog.uploaddialog {
   padding: 0;
   opacity: 0;
   cursor: pointer;
+}
+
+/* Hustle: one overlay video and its settings */
+.overlay-video {
+  padding-bottom: 10px;
+  border-bottom: 1px solid #ffffff14;
+}
+.fillrow > .overlay-name {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Hustle: a setting that is on or off */
+.switch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.switch input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--light);
 }

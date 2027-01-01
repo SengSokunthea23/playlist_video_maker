@@ -32,7 +32,7 @@ allow video export on secure sites. On Vercel or Netlify the build command is
 - YouTube 16:9 and TikTok 9:16; export from 480p to 4K, 24–60 fps, H.264, HEVC, VP9 or AV1,
   as MP4, MOV or WebM, with the sound also as M4A or WAV, into a folder you choose
 - Song titles and order come from file names such as `01 - បងក្រ.mp3`, and can be edited
-- Five templates, plus "Save template" for your own styles
+- Eleven templates, plus "Save template" for your own styles
 - Cover flow and STHEA AI Song have a background that moves and lights up with the music
 - Shorts for TikTok: one part of one song, under 2 minutes. The first song is used
   unless another is chosen in the Short tab
@@ -42,6 +42,12 @@ allow video export on secure sites. On Vercel or Netlify the build command is
 - Motion: ten moods with one click, twelve kinds of floating lights (petals, hearts, leaves, notes…) with wind
   and colour, and a background that moves slowly or jumps on the bass
 - A style for all songs or one song, with Use for all to give every song the same one
+- Hustle: a still artist in front of a background. Needs a PNG of the artist with a transparent
+  background (Photo > Cutout); without one the background is shown alone. The CTA button turns
+  through four faces at the start of every song and at the end. A pink flash and dark mood, ghost
+  shapes, lightning and a tape look are off until you switch them on in Background mood
+- Hustle: overlay videos from your computer (lightning, embers, rain) on a black or green background,
+  up to four, all the time, every few seconds or at the start of every song
 - Focus List: ready texts to pick from a list for each row of the Headline, or type your own
 - Undo and Redo (Ctrl+Z, Ctrl+Shift+Z) for the style and the words as well as the songs, 100 steps for each template
 - Shortcuts to each section of the settings, and one button that folds them all
@@ -72,17 +78,18 @@ src/
 └── styles/          Design of the website
 ```
 
-| To change                             | Open                     |
-| ------------------------------------- | ------------------------ |
-| Template list, colours, starting text | `src/video/themes.ts`    |
-| How a template looks                  | `src/video/templates/`   |
-| Drawing of every frame                | `src/video/renderer.ts`  |
-| Making the MP4                        | `src/video/exporter.ts`  |
-| Measuring songs for the spectrum      | `src/video/audio.ts`     |
-| Thumbnail designs and series colours  | `src/video/thumbnail.ts` |
-| Length limits of a short              | `src/utils/short.ts`     |
-| What the browser remembers            | `src/utils/storage.ts`   |
-| Demo picture and music (placeholders) | `public/demo/`           |
+| To change                              | Open                            |
+| -------------------------------------- | ------------------------------- |
+| Template list, colours, starting text  | `src/video/themes.ts`           |
+| How a template looks                   | `src/video/templates/`          |
+| Times, colours and CTA words of Hustle | `src/video/templates/Hustle.ts` |
+| Drawing of every frame                 | `src/video/renderer.ts`         |
+| Making the MP4                         | `src/video/exporter.ts`         |
+| Measuring songs for the spectrum       | `src/video/audio.ts`            |
+| Thumbnail designs and series colours   | `src/video/thumbnail.ts`        |
+| Length limits of a short               | `src/utils/short.ts`            |
+| What the browser remembers             | `src/utils/storage.ts`          |
+| Demo picture and music (placeholders)  | `public/demo/`                  |
 
 Use songs and photos you have the right to publish. Font licenses are in
 `public/fonts/licenses/`.

@@ -239,6 +239,19 @@ export const BEAST_TYPE: Typography = {
   listY: 0,
 };
 
+/** Hustle's text, hidden until you show it: a strong title and the name of the song playing. */
+export const HUSTLE_TYPE: Typography = {
+  title: { font: "", size: 54, lineHeight: 100, letterSpacing: 0, stroke: 0, case: "upper", color: "#ffffff" },
+  credit: { font: "", size: 20, lineHeight: 100, letterSpacing: 0, stroke: 0, color: "#ffffff" },
+  list: { font: "", size: 20, lineHeight: 100, letterSpacing: 4, stroke: 0, color: "#ffffff", opacity: 0.9 },
+  creditX: 0,
+  creditY: 0,
+  titleX: 0,
+  titleY: 0,
+  listX: 0,
+  listY: 0,
+};
+
 /**
  * Glass List's layers, back to front: a teal shade on the right for the title, glows of teal light,
  * and the S-Thea logo at the top left (a picture that comes with the app; replace it with yours).
@@ -297,9 +310,31 @@ export const GLASS_ELEMENTS: DesignElement[] = [
   },
 ];
 
-/** A look's elements; Focus List and Glass List start with their own until you change them. */
+/** Hustle's logo, for 16:9 and for 9:16: hidden until you show it with its eye in Layers. */
+export const HUSTLE_ELEMENTS: DesignElement[] = (
+  [
+    ["hustle-logo", "landscape", 36, 30],
+    ["hustle-logo-tall", "portrait", 332, 84],
+  ] as const
+).map(([id, layout, x, y]) => ({
+  ...GLASS_ELEMENTS.find((e) => e.id === "glass-logo")!,
+  id,
+  layout,
+  x,
+  y,
+  hidden: true,
+}));
+
+/** A look's elements; Focus List, Glass List and Hustle start with their own until you change them. */
 export const elementsOf = (look: Look): DesignElement[] =>
-  look.elements ?? (look.design === "focus" ? FOCUS_ELEMENTS : look.design === "glass" ? GLASS_ELEMENTS : []);
+  look.elements ??
+  (look.design === "focus"
+    ? FOCUS_ELEMENTS
+    : look.design === "glass"
+      ? GLASS_ELEMENTS
+      : look.design === "hustle"
+        ? HUSTLE_ELEMENTS
+        : []);
 
 export const designOf = (look: Look) => look.design ?? "classic";
 /** Where a template keeps its songs, photo, look, words and cover: a copy under its own id, others under the design. */
@@ -339,6 +374,19 @@ export const TEMPLATES: Template[] = [
     name: "Beast",
     look: { ...base, design: "beast", theme: "custom", accent: "#b4e01c", dust: false },
     words: { title: "BEAST MODE", subtitle: "Train in the dark" },
+  },
+  {
+    name: "Hustle",
+    look: {
+      ...base,
+      design: "hustle",
+      theme: "custom",
+      accent: "#ff2f92",
+      dust: false,
+      dim: 0,
+      hidden: ["title", "list"],
+    },
+    words: { title: "HUSTLE" },
   },
 ];
 

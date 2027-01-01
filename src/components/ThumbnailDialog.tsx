@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Options } from "./controls";
 import { openPhoto } from "../utils/photo";
+import { drawWhole } from "../video/overlay";
 import { Renderer, type Scene, sizeOf, totalFrames } from "../video/renderer";
 import { THUMB_LIMIT, type TextBox, drawCover, loadCoverPictures } from "../video/cover";
 import { FPS, clock } from "../video/audio";
@@ -83,13 +84,20 @@ export const ThumbnailDialog = ({ video, onClose }: Props) => {
   }, [slot, thumb]);
   useEffect(() => {
     if (!picture.current || !tiny.current) return;
-    setBoxes(drawCover(picture.current, video, thumb, pictures, tall));
-    const ctx = tiny.current.getContext("2d")!;
-    ctx.imageSmoothingQuality = "high";
-    const { width, height } = tiny.current;
-    ctx.clearRect(0, 0, width, height);
-    if (tall) ctx.drawImage(picture.current, 0, TALL_GRID.y, TALL.w, TALL_GRID.h, 0, 0, width, height);
-    else ctx.drawImage(picture.current, 0, 0, width, height);
+    let live = true;
+    void drawWhole(video, () => {
+      if (!live || !picture.current || !tiny.current) return;
+      setBoxes(drawCover(picture.current, video, thumb, pictures, tall));
+      const ctx = tiny.current.getContext("2d")!;
+      ctx.imageSmoothingQuality = "high";
+      const { width, height } = tiny.current;
+      ctx.clearRect(0, 0, width, height);
+      if (tall) ctx.drawImage(picture.current, 0, TALL_GRID.y, TALL.w, TALL_GRID.h, 0, 0, width, height);
+      else ctx.drawImage(picture.current, 0, 0, width, height);
+    });
+    return () => {
+      live = false;
+    };
   }, [tall, video, thumb, pictures]);
   // The moments of the video to pick from, side by side.
   useEffect(() => {
@@ -97,7 +105,12 @@ export const ThumbnailDialog = ({ video, onClose }: Props) => {
     const total = totalFrames(video.songs);
     if (!out || !total || cover.from !== "video") return;
     const small = document.createElement("canvas");
-    const scene: Scene = { ...video, settings: { ...video.settings, layout: tall ? "portrait" : "landscape" } };
+    // Small pictures, drawn at once: without the overlay videos, whose frames have to be read first.
+    const scene: Scene = {
+      ...video,
+      overlays: undefined,
+      settings: { ...video.settings, layout: tall ? "portrait" : "landscape" },
+    };
     const renderer = new Renderer(small, 160 / sizeOf(scene.settings).w);
     const ctx = out.getContext("2d")!;
     const w = out.width / FRAMES;
@@ -150,9 +163,9 @@ export const ThumbnailDialog = ({ video, onClose }: Props) => {
   };
   const [saved, setSaved] = useState("");
   /** The picture drawn again at the size of an export, so a bigger file is sharp, not stretched. */
-  const drawAt = (k: number) => {
+  const drawAt = async (k: number) => {
     const out = document.createElement("canvas");
-    drawCover(out, video, thumb, pictures, tall, k);
+    await drawWhole(video, () => drawCover(out, video, thumb, pictures, tall, k));
     return out;
   };
   const save = async () => {
@@ -166,8 +179,9 @@ export const ThumbnailDialog = ({ video, onClose }: Props) => {
     const done: string[] = [];
     for (const row of exports) {
       const { k } = pixels(row);
+      const out = await drawAt(k);
       const blob = await new Promise<Blob | null>((resolve) =>
-        drawAt(k).toBlob(resolve, MIME[row.format], row.format === "png" ? undefined : 0.93),
+        out.toBlob(resolve, MIME[row.format], row.format === "png" ? undefined : 0.93),
       );
       if (!blob) {
         setProblem(`The ${row.scale} ${row.format.toUpperCase()} could not be made. A smaller size may work.`);
