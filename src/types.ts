@@ -50,6 +50,9 @@ export type Look = {
   theme: ThemeId;
   accent: string; // used when theme is "custom"
   panel: "glass" | "solid" | "clear";
+  /** Play Card 16:9: how strong the glass of the panel and of the playing row is, 0–1. Without it: 0.5. */
+  panelGlass?: number;
+  rowGlass?: number;
   /**
    * "peaks": thin bars rising from a dotted line, bass on the left.
    * "glow": needles of light pointed at both ends, drawing a soft wave, with a haze behind.

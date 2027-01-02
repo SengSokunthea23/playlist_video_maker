@@ -163,6 +163,17 @@ export const copyThumb = async (from: string | null, to: string) => {
     if (blob) await savePicture(`${key}:${to}`, blob);
   }
 };
+/** The files of your own fonts, by name in small letters. */
+export const saveFontFile = (name: string, file: Blob) => run("readwrite", (s) => s.put(file, `font:${name}`));
+export const loadFontFiles = async (): Promise<[string, Blob][]> => {
+  const keys = ((await run<IDBValidKey[]>("readonly", (s) => s.getAllKeys())) ?? []).map(String);
+  const files = await Promise.all(
+    keys
+      .filter((key) => key.startsWith("font:"))
+      .map(async (key) => [key.slice(5), await run<Blob | undefined>("readonly", (s) => s.get(key))] as const),
+  );
+  return files.flatMap(([name, file]) => (file ? [[name, file]] : []));
+};
 /** The folder exports are saved in, when the browser can remember one. */
 export const saveFolder = async (folder: FileSystemDirectoryHandle | null) => {
   if (folder) await run("readwrite", (s) => s.put(folder, "export-folder"));

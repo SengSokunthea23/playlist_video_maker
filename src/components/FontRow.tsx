@@ -1,9 +1,22 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { APP_FONTS } from "../video/templates/PlayCard";
+import { APP_FONTS, hasFont, ownFonts } from "../video/templates/PlayCard";
 
 const GAP = 4;
 const TALLEST = 340;
+
+/** How the sample beside a name in the list is drawn. */
+const sampleOf = (font: string): React.CSSProperties => {
+  const own = ownFonts.get(font.toLowerCase());
+  const italic = /\s(italic|oblique)$/i.test(font);
+  const names = own
+    ? [own.family]
+    : [APP_FONTS[font.toLowerCase()] ?? font, ...(italic ? [font.replace(/\s\S+$/, "")] : [])];
+  return {
+    fontFamily: `${names.map((n) => JSON.stringify(n)).join(", ")}, sans-serif`,
+    fontStyle: italic ? "italic" : undefined,
+  };
+};
 
 /**
  * A font box, as a text row with a list of fonts. Opening it shows every font, whatever is in the
@@ -152,6 +165,16 @@ export const FontRow = ({
           <path d="M1 1l4 4 4-4" />
         </svg>
       </label>
+      {!open && !hasFont(value) && (
+        <p className="fontmissing" role="status">
+          {onMore ? "The browser does not show this font yet." : "No font on this computer has this name."}
+          {onMore && (
+            <button type="button" className="link" onClick={onMore}>
+              Use my fonts
+            </button>
+          )}
+        </p>
+      )}
       {open &&
         createPortal(
           // The box keeps the focus while the list is clicked or scrolled.
@@ -177,10 +200,7 @@ export const FontRow = ({
                 >
                   <span>{font || `Default: ${placeholder}`}</span>
                   {font && (
-                    <i
-                      aria-hidden="true"
-                      style={{ fontFamily: `"${APP_FONTS[font.toLowerCase()] ?? font}", sans-serif` }}
-                    >
+                    <i aria-hidden="true" style={sampleOf(font)}>
                       កខ Aa
                     </i>
                   )}

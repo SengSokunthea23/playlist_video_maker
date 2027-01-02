@@ -6,11 +6,20 @@ export type Project = {
   name: string;
   /** Size of its songs and length of its video, as "133.5M | 41:59". */
   note: string;
+  /** The one open in the editor. */
   here: boolean;
+  /** It has songs of yours, not only the samples. */
+  hasSongs: boolean;
   /** One of your saved styles, not a template with its own songs. */
   own: boolean;
   picture: React.ReactNode;
 };
+
+/** Heights of the music bars behind "Create project", 0–1: two hills, the same every time. */
+const BARS = Array.from({ length: 64 }, (_, i) => {
+  const hill = Math.exp(-(((i - 18) / 13) ** 2)) + 0.8 * Math.exp(-(((i - 47) / 11) ** 2));
+  return 0.12 + 0.62 * hill * (0.55 + 0.45 * Math.abs(Math.sin(i * 2.4)));
+});
 
 /**
  * The first screen: every template as a project. A click opens it in the editor; a right click,
@@ -55,6 +64,7 @@ export const Home = ({
       >
         <span className="frame">{p.picture}</span>
       </button>
+      {p.here && <span className="herebadge">Open now</span>}
       <button
         type="button"
         className="icon more"
@@ -83,11 +93,21 @@ export const Home = ({
       ) : (
         <b>{p.name}</b>
       )}
-      <small>{p.note}</small>
+      <small>
+        {p.note.split(" | ").map((part) => (
+          <span key={part}>{part}</span>
+        ))}
+      </small>
     </li>
   );
   const templates = shown.filter((p) => !p.own);
   const own = shown.filter((p) => p.own);
+  const now = projects.find((p) => p.here);
+  // The open project in front, then those with your own songs, then the others.
+  const front = projects
+    .filter((p) => !p.own)
+    .sort((a, b) => Number(b.here) - Number(a.here) || Number(b.hasSongs) - Number(a.hasSongs))
+    .slice(0, 3);
   return (
     <section className="home" aria-label="Home">
       <div className="homebar">
@@ -102,9 +122,35 @@ export const Home = ({
         </button>
       </div>
       <div className="homebody">
-        <button type="button" className="create" onClick={onCreate}>
-          <span aria-hidden="true">+</span> Create project
-        </button>
+        <div className="hero">
+          <div className="herobars" aria-hidden="true">
+            {BARS.map((height, i) => (
+              <i key={i} style={{ height: `${height * 100}%`, animationDelay: `${-((i * 0.37) % 2.6)}s` }} />
+            ))}
+          </div>
+          <div className="herotext">
+            <h2>Make a new playlist video</h2>
+            <p>{now ? `Starts with the look of ${now.name}. Add your songs next.` : "Add your songs next."}</p>
+            <div>
+              <button type="button" className="create" onClick={onCreate}>
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M12 5v14M5 12h14" />
+                </svg>
+                Create project
+              </button>
+              {now && (
+                <button type="button" className="continue" onClick={() => onOpen(now.id)}>
+                  Continue {now.name}
+                </button>
+              )}
+            </div>
+          </div>
+          <div className="herofan" aria-hidden="true">
+            {front.map((p) => (
+              <span key={p.id}>{p.picture}</span>
+            ))}
+          </div>
+        </div>
         <div className="homehead">
           <h2>
             Projects <small>{templates.length}</small>

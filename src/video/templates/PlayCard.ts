@@ -238,16 +238,25 @@ export const typeOf = (look: Look): Typography => {
  * Finds an installed font by the name a design tool shows, such as "Kh Baphnom 022 Champey Italic".
  * Windows often files such a font as the family "Kh Baphnom 022 Champey" in italic, so the style
  * word is also tried as a style. A font is there when text in it measures differently from the
- * same text in a fallback. Fonts are not copied into the site: on a computer without the font,
- * the Khmer font is used instead.
+ * same text in a fallback. Fonts the browser hides are read from their files (utils/fonts.ts).
+ * Fonts are not copied into the site: on a computer without the font, the Khmer font is used instead.
  */
 type Found = { style: string; family: string } | null;
 const found = new Map<string, Found>();
+/** Your fonts that were read from their files, by name in small letters: these go first. */
+export const ownFonts = new Map<string, NonNullable<Found>>();
+/**
+ * What a font is measured against. They have Khmer letters of their own: without these, Brave takes
+ * the Khmer letters of a hidden font for measuring, and the font seems there when it is not drawn.
+ */
+const FALLBACKS = ['"Inter UI", "Kantumruy UI", serif', '"Vast Shadow UI", "Noto Khmer UI", serif'];
 const findFont = (ctx: Ctx, name: string): Found => {
+  const own = ownFonts.get(name.trim().toLowerCase());
+  if (own) return own;
   if (found.has(name)) return found.get(name)!;
   const sample = "ជម្រើសបទល្បីៗ Ag 01";
   const differs = (style: string, family: string) =>
-    ["monospace", "serif"].some((fallback) => {
+    FALLBACKS.some((fallback) => {
       ctx.font = `${style} 50px "${family}", ${fallback}`;
       const own = ctx.measureText(sample).width;
       ctx.font = `${style} 50px ${fallback}`;
@@ -267,7 +276,6 @@ const findFont = (ctx: Ctx, name: string): Found => {
   return result;
 };
 
-/** The CSS font of one text style at `px`, and whether it leans by itself. */
 /** The fonts that come with the app, by the names shown in the font list. */
 export const APP_FONTS: Record<string, string> = {
   "kantumruy pro": "Kantumruy UI",
@@ -279,6 +287,15 @@ export const APP_FONTS: Record<string, string> = {
   montserrat: "Montserrat UI",
 };
 
+let probe: Ctx | null = null;
+/** Whether text in this font can be drawn now; an empty name is the template's own font. */
+export const hasFont = (name: string) => {
+  if (!name.trim() || APP_FONTS[name.trim().toLowerCase()]) return true;
+  probe ??= document.createElement("canvas").getContext("2d")!;
+  return findFont(probe, name.trim()) !== null;
+};
+
+/** The CSS font of one text style at `px`, and whether it leans by itself. */
 export const fontOf = (ctx: Ctx, style: TextStyle, px: number, appFont: string, appWeight: number) => {
   const find = (font = ""): Found => {
     const name = font.trim();
@@ -292,7 +309,7 @@ export const fontOf = (ctx: Ctx, style: TextStyle, px: number, appFont: string, 
   const families = [latin && `"${latin.family}"`, own && `"${own.family}"`, appFont].filter(Boolean).join(", ");
   const look = own?.style ?? latin?.style ?? "normal";
   return {
-    css: `${look} ${own || latin ? 400 : appWeight} ${px}px ${families}`,
+    css: `${look === "bold" ? "normal 700" : `${look} ${own || latin ? 400 : appWeight}`} ${px}px ${families}`,
     italic: look === "italic",
   };
 };
@@ -761,6 +778,11 @@ export type PlayStatic = {
   total?: number;
 };
 
+/** How strong a glass is when it was never changed, 0–1. */
+export const GLASS_STRENGTH = 0.5;
+/** A glass strength as a factor: 0 is no glass, 1 the design's own, 2 the strongest. */
+const glassStrength = (value = GLASS_STRENGTH) => value / GLASS_STRENGTH;
+
 /** Everything except the spectrum and the moving bars; it only changes when the song changes. */
 export const drawPlayStatic = (ctx: Ctx, { scene, index, change, soft, theme, time, total }: PlayStatic) => {
   const { settings, songs } = scene;
@@ -803,6 +825,7 @@ export const drawPlayStatic = (ctx: Ctx, { scene, index, change, soft, theme, ti
     ctx.save();
     applyMotion(ctx, panelM, PANEL);
     const panelFx = effectsOf(look, "panel");
+    const glass = glassStrength(look.panelGlass);
     // A glass effect takes the place of the panel's own fill: its tint goes over it. What it
     // shows is taken before the shadow, which is drawn as a black card under the panel.
     const panes = glassOf(ctx, soft, panelFx);
@@ -811,7 +834,7 @@ export const drawPlayStatic = (ctx: Ctx, { scene, index, change, soft, theme, ti
     if (clear) {
       // No fill of its own: only the picture.
     } else if (panes.length) {
-      ctx.fillStyle = look.panel === "solid" ? "rgba(18,12,16,0.55)" : "rgba(10,6,10,0.22)";
+      ctx.fillStyle = look.panel === "solid" ? "rgba(18,12,16,0.55)" : `rgba(10,6,10,${0.22 * glass})`;
       box(ctx, PANEL.x, PANEL.y, PANEL.w, PANEL.h, RADIUS);
       ctx.fill();
     } else {
@@ -824,15 +847,15 @@ export const drawPlayStatic = (ctx: Ctx, { scene, index, change, soft, theme, ti
       box(ctx, PANEL.x, PANEL.y, PANEL.w, PANEL.h, RADIUS);
       ctx.clip();
       // Background blur: what is seen through the glass is blurred more.
-      const behind = blurOf(panelFx);
+      const behind = blurOf(panelFx) + Math.max(0, glass - 1) * 24;
       if (behind > 0) ctx.filter = `blur(${behind}px)`;
       ctx.drawImage(soft, -behind * 2, -behind * 2, G.w + behind * 4, G.h + behind * 4);
       ctx.filter = "none";
-      ctx.fillStyle = "rgba(10,6,10,0.42)";
+      ctx.fillStyle = `rgba(10,6,10,${0.42 * glass})`;
       ctx.fillRect(PANEL.x, PANEL.y, PANEL.w, PANEL.h);
       const sheen = ctx.createLinearGradient(PANEL.x, PANEL.y, PANEL.x + PANEL.w, PANEL.y + PANEL.h);
-      sheen.addColorStop(0, white(0.1));
-      sheen.addColorStop(1, white(0.02));
+      sheen.addColorStop(0, white(0.1 * glass));
+      sheen.addColorStop(1, white(0.02 * glass));
       ctx.fillStyle = sheen;
       ctx.fillRect(PANEL.x, PANEL.y, PANEL.w, PANEL.h);
       ctx.restore();
@@ -1017,6 +1040,7 @@ const nowPlaying = (
 ) => {
   const r = band(mid, rowH);
   const round = r.h / 2;
+  const glass = glassStrength(scene.settings.look.rowGlass);
   ctx.save();
   ctx.globalAlpha = on;
   ctx.shadowColor = "transparent";
@@ -1024,6 +1048,7 @@ const nowPlaying = (
 
   // Lift: a dark shadow below and a faint glow of the theme colour around it.
   ctx.save();
+  ctx.globalAlpha = on * Math.min(1, glass);
   ctx.shadowColor = "rgba(0,0,0,0.45)";
   ctx.shadowBlur = 28;
   ctx.shadowOffsetY = 10;
@@ -1051,27 +1076,27 @@ const nowPlaying = (
     paintGradient(ctx, r, scene.settings.look.bandFill ?? BAND_FILL);
   }
   // Frosted glass
-  ctx.fillStyle = white(0.07);
+  ctx.fillStyle = white(0.07 * glass);
   ctx.fillRect(r.x, r.y, r.w, r.h);
   // A wash of the theme colour from the left
   const wash = ctx.createLinearGradient(r.x, 0, r.x + r.w * 0.7, 0);
-  wash.addColorStop(0, withAlpha(theme.glow, 0.34));
+  wash.addColorStop(0, withAlpha(theme.glow, 0.34 * glass));
   wash.addColorStop(1, withAlpha(theme.glow, 0));
   ctx.fillStyle = wash;
   ctx.fillRect(r.x, r.y, r.w, r.h);
   // Light falling on the top half
   const sheen = ctx.createLinearGradient(0, r.y, 0, r.y + r.h);
-  sheen.addColorStop(0, white(0.12));
-  sheen.addColorStop(0.5, white(0.02));
+  sheen.addColorStop(0, white(0.12 * glass));
+  sheen.addColorStop(0.5, white(0.02 * glass));
   sheen.addColorStop(1, white(0));
   ctx.fillStyle = sheen;
   ctx.fillRect(r.x, r.y, r.w, r.h);
   ctx.restore();
   // Edge: bright at the top left, fading round the band
   const edge = ctx.createLinearGradient(r.x, r.y, r.x + r.w * 0.6, r.y + r.h);
-  edge.addColorStop(0, white(0.6));
-  edge.addColorStop(0.5, white(0.14));
-  edge.addColorStop(1, white(0.06));
+  edge.addColorStop(0, white(Math.min(1, 0.6 * glass)));
+  edge.addColorStop(0.5, white(0.14 * glass));
+  edge.addColorStop(1, white(0.06 * glass));
   ctx.strokeStyle = edge;
   ctx.lineWidth = 1.5;
   box(ctx, r.x + 0.75, r.y + 0.75, r.w - 1.5, r.h - 1.5, round - 0.75);
@@ -1170,6 +1195,7 @@ export const drawPlayEqualiser = (
   // Progress as light filling the band
   const head = r.x + r.w * clamp(local / Math.max(1, frames));
   ctx.save();
+  ctx.globalAlpha *= Math.min(1, glassStrength(look.rowGlass));
   box(ctx, r.x, r.y, r.w, r.h, round);
   ctx.clip();
   ctx.globalCompositeOperation = "screen";

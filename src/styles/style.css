@@ -5555,61 +5555,258 @@ dialog.uploaddialog {
   inset: 0;
   z-index: 40;
   overflow: auto;
-  background: var(--canvas);
+  background: #121417;
 }
 .homebar {
+  position: sticky;
+  top: 0;
+  z-index: 3;
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 8px 20px;
-  background: var(--raised);
-  border-bottom: 1px solid var(--line);
+  /* In line with .homebody, also on a wide screen. */
+  padding: 10px max(clamp(16px, 3vw, 40px), calc((100% - 1640px) / 2));
+  background: #121417f2;
+  border-bottom: 1px solid #ffffff12;
 }
 .homebar h1 {
   display: flex;
   align-items: center;
   gap: 8px;
   margin: 0;
-  font-size: 13px;
+  font-size: 14px;
+}
+.homebar > button {
+  min-height: 34px;
+  padding: 0 16px;
+  border-radius: 17px;
+  background: #ffffff14;
+}
+.homebar > button:hover {
+  background: #ffffff26;
 }
 .homebody {
-  max-width: 1400px;
+  max-width: 1720px;
   margin: 0 auto;
-  padding: 20px;
+  padding: 24px clamp(16px, 3vw, 40px) 56px;
 }
-.home .create {
-  width: 100%;
-  height: 110px;
-  border-radius: 12px;
-  background: linear-gradient(110deg, #0d99ff, #12b5d8);
-  color: #fff;
+
+/* Create project: a stage with music bars, and your projects fanned out on it */
+.hero {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: center;
+  min-height: 320px;
+  overflow: hidden;
+  border-radius: 24px;
+  background:
+    radial-gradient(60% 120% at 78% 0%, #1fd3c466, transparent 70%),
+    radial-gradient(70% 140% at 15% 110%, #0d99ffb3, transparent 70%), linear-gradient(115deg, #07203f, #063a52);
+  box-shadow: inset 0 0 0 1px #ffffff1f;
+  cursor: pointer;
+}
+.herobars {
+  position: absolute;
+  inset: auto 0 0;
+  z-index: -1;
+  height: 62%;
+  display: flex;
+  align-items: flex-end;
+  gap: 0.45%;
+  mask-image: linear-gradient(to top, #000, transparent);
+}
+.herobars i {
+  flex: 1;
+  border-radius: 4px 4px 0 0;
+  background: #59d8ff66;
+  transform-origin: bottom;
+  animation: herobar 2.6s ease-in-out infinite alternate;
+}
+@keyframes herobar {
+  from {
+    transform: scaleY(0.45);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+.herotext {
+  padding: 36px 0 36px clamp(24px, 4vw, 64px);
+}
+.herotext h2 {
+  max-width: 13em;
+  font-size: clamp(28px, 3.3vw, 50px);
+  line-height: 1.05;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+.herotext p {
+  margin: 12px 0 26px;
+  font-size: 15px;
+  color: #d3e8f5;
+}
+.herotext > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.hero button {
+  min-height: 52px;
+  padding: 0 26px;
+  border-radius: 26px;
   font-size: 16px;
   font-weight: 700;
+  transition:
+    transform 0.18s ease,
+    background 0.18s ease,
+    box-shadow 0.18s ease;
 }
-.home .create span {
-  font-size: 22px;
-  margin-right: 8px;
+.hero .create {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding-left: 12px;
+  background: #fff;
+  color: #06233c;
+  box-shadow: 0 10px 34px #00c2ff73;
 }
+/* The whole stage is the button. */
+.hero .create::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.hero .create svg {
+  width: 32px;
+  height: 32px;
+  padding: 7px;
+  border-radius: 50%;
+  background: #0d99ff;
+  fill: none;
+  stroke: #fff;
+  stroke-width: 3;
+  stroke-linecap: round;
+  transition: transform 0.3s ease;
+}
+.hero:hover .create:not(:active) {
+  transform: translateY(-2px);
+  box-shadow: 0 14px 44px #00c2ffa6;
+}
+.hero:hover .create svg {
+  transform: rotate(90deg);
+}
+.hero .create:focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: 4px;
+}
+.hero .continue {
+  position: relative;
+  z-index: 1;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: #04182b99;
+  color: #fff;
+  box-shadow: inset 0 0 0 1px #ffffff40;
+}
+.hero .continue:hover {
+  background: #04182be6;
+}
+.herofan {
+  position: relative;
+  align-self: stretch;
+  pointer-events: none;
+}
+.herofan span {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: min(62%, 440px);
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: 14px;
+  background: #000;
+  box-shadow:
+    0 22px 50px #000a,
+    0 0 0 1px #ffffff38;
+  transition: transform 0.45s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.herofan canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.herofan span:nth-child(1) {
+  z-index: 3;
+  transform: translate(-50%, -46%) rotate(-2deg);
+}
+.herofan span:nth-child(2) {
+  z-index: 2;
+  transform: translate(-82%, -58%) rotate(-9deg) scale(0.82);
+}
+.herofan span:nth-child(3) {
+  z-index: 1;
+  transform: translate(-16%, -56%) rotate(8deg) scale(0.82);
+}
+.hero:hover .herofan span:nth-child(1) {
+  transform: translate(-50%, -50%) scale(1.04);
+}
+.hero:hover .herofan span:nth-child(2) {
+  transform: translate(-90%, -58%) rotate(-12deg) scale(0.84);
+}
+.hero:hover .herofan span:nth-child(3) {
+  transform: translate(-8%, -56%) rotate(11deg) scale(0.84);
+}
+
 .homehead {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin: 24px 0 12px;
+  gap: 16px;
+  margin: 36px 0 16px;
 }
 .homehead h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   margin: 0;
-  font-size: 15px;
+  font-size: 20px;
+}
+.homehead h2 small {
+  padding: 3px 10px;
+  border-radius: 12px;
+  background: #ffffff14;
+  font-size: 12px;
+  color: var(--quiet);
 }
 .homehead input {
-  width: 220px;
+  width: 280px;
+  height: 40px;
+  padding: 0 16px 0 40px;
+  border: 1px solid #ffffff1f;
+  border-radius: 20px;
+  background: #ffffff0f
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23b3b3b3' stroke-width='2.4' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='6.5'/%3E%3Cpath d='m16 16 4.5 4.5'/%3E%3C/svg%3E")
+    14px center / 18px no-repeat;
+  color: var(--ink);
+  font-size: 14px;
+}
+.homehead input:focus {
+  border-color: var(--light);
+  outline: none;
+  box-shadow: 0 0 0 3px #0d99ff40;
 }
 .projects {
   list-style: none;
   margin: 0;
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-  gap: 18px 14px;
+  grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr));
+  gap: 28px 20px;
 }
 .projects li {
   position: relative;
@@ -5620,10 +5817,23 @@ dialog.uploaddialog {
 .project {
   width: 100%;
   height: auto;
+  margin-bottom: 8px;
   padding: 0;
-  border-radius: 8px;
+  border-radius: 14px;
   overflow: hidden;
   background: #000;
+  box-shadow: 0 0 0 1px #ffffff1a;
+  transition:
+    transform 0.2s ease,
+    box-shadow 0.2s ease;
+}
+.projects li:hover .project,
+.project:focus-visible {
+  transform: translateY(-4px);
+  outline: none;
+  box-shadow:
+    0 0 0 2px var(--light),
+    0 16px 34px #000a;
 }
 .project .frame {
   display: grid;
@@ -5640,22 +5850,86 @@ dialog.uploaddialog {
   object-fit: contain;
 }
 .project[aria-current] {
-  outline: 2px solid var(--light);
+  box-shadow: 0 0 0 2px var(--light);
 }
+.herebadge {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  padding: 3px 10px;
+  border-radius: 12px;
+  background: var(--light);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  pointer-events: none;
+  transition: transform 0.2s ease;
+}
+.projects li:hover .herebadge {
+  transform: translateY(-4px);
+}
+/* The ⋯ button comes with the mouse or the keyboard, so it does not hide a title in the picture. */
 .projects .more {
   position: absolute;
   top: 6px;
-  right: 6px;
-  background: #000a;
+  right: 10px;
+  border-radius: 50%;
+  background: #000c;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+.projects li:hover .more,
+.projects li:focus-within .more {
+  opacity: 1;
+}
+@media (hover: none) {
+  .projects .more {
+    opacity: 1;
+  }
 }
 .projects b {
-  font-size: 13px;
+  font-size: 15px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .projects small {
-  color: var(--faint);
+  display: flex;
+  gap: 14px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: #9aa3ab;
+}
+@media (max-width: 900px) {
+  .hero {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .herotext {
+    padding: 28px 24px 0;
+  }
+  .herofan {
+    height: 210px;
+  }
+  .herofan span {
+    width: min(52%, 300px);
+  }
+}
+@media (max-width: 560px) {
+  .homehead {
+    flex-wrap: wrap;
+  }
+  .homehead input {
+    width: 100%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .herobars i {
+    animation: none;
+  }
+  .home *,
+  .home *::after {
+    transition: none !important;
+  }
 }
 
 .contextmenu {
@@ -5843,6 +6117,14 @@ dialog.uploaddialog {
   fill: none;
   stroke: var(--quiet);
   stroke-width: 1.5;
+}
+.fontmissing {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  margin: 0;
+  font-size: 12px;
+  color: #ffc46b;
 }
 .fontmenu {
   position: fixed;

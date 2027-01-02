@@ -81,11 +81,12 @@ import type {
 } from "./types";
 import { usePlayer } from "./hooks/usePlayer";
 import { FontRow } from "./components/FontRow";
+import { bringFont, bringSavedFonts, canListFonts, readInstalled } from "./utils/fonts";
 import { ContextMenu, type MenuItem } from "./components/ContextMenu";
 import { DetailsDialog } from "./components/DetailsDialog";
 import { Home, type Project } from "./components/Home";
 import { PLAY_GRID, area } from "./video/grid";
-import { autoOf, playLayers, typeOf } from "./video/templates/PlayCard";
+import { autoOf, GLASS_STRENGTH, hasFont, playLayers, typeOf } from "./video/templates/PlayCard";
 import { titleParts } from "./video/templates/FocusList";
 import { phonkCard, phonkOrder, phonkRects } from "./video/templates/PhonkCover";
 import { BEAST_EFFECTS, beastOf, beastOrder, beastRects } from "./video/templates/Beast";
@@ -1083,28 +1084,26 @@ export const App = () => {
     if (allFonts) return;
     try {
       const { state } = await navigator.permissions.query({ name: "local-fonts" as PermissionName });
-      if (state === "granted") await listFonts();
+      if (state === "granted") await listFonts(true);
     } catch {
       // This browser cannot list fonts; the fonts of the app are still there.
     }
   };
-  const listFonts = async () => {
-    // Chrome and Edge can list the installed fonts, after asking the visitor once.
-    const query = (window as unknown as { queryLocalFonts?: () => Promise<{ family: string }[]> }).queryLocalFonts;
-    if (!query) {
-      setNotice({ text: "This browser cannot list your fonts. Type the font name as it appears in Figma." });
+  const listFonts = async (quiet = false) => {
+    // The browser asks the visitor once.
+    if (!canListFonts()) {
+      if (!quiet)
+        setNotice({ text: "This browser cannot list your fonts. Type the font name as it appears in Figma." });
       return;
     }
     try {
-      const fonts = await query();
-      setFontNames((own) =>
-        [...new Set([...own, ...fonts.map((f) => f.family).filter((f) => f.trim())])].sort((a, b) =>
-          a.localeCompare(b),
-        ),
-      );
+      const names = await readInstalled();
+      if (!names.length) throw new Error("no fonts shared");
+      setFontNames((own) => [...new Set([...own, ...names])].sort((a, b) => a.localeCompare(b)));
       setAllFonts(true);
     } catch {
-      setNotice({ text: "Fonts were not shared. Type the font name as it appears in Figma." });
+      if (!quiet)
+        setNotice({ text: "Fonts were not shared. Click the icon left of the address, allow Fonts, and try again." });
     }
   };
   const [position, setPosition] = useState(0);
@@ -1138,7 +1137,7 @@ export const App = () => {
     (async () => {
       // The one song list of earlier versions stays with the template that was in use.
       await storage.migrateOrder(designOf(settings.look));
-      const [savedPhoto] = await Promise.all([storage.loadPhoto(), loadFonts()]);
+      const [savedPhoto] = await Promise.all([storage.loadPhoto(), loadFonts(), bringSavedFonts()]);
       const saved = await Promise.all(allKeys.map(async (d) => [d, await storage.loadSongs(d)] as const));
       nothingSaved = saved.every(([, list]) => !list);
       // Deleted copies of templates first, so their songs are forgotten too.
@@ -1536,6 +1535,23 @@ export const App = () => {
       setNotice({ text: `${file.name} could not be opened as a picture.` });
     }
   };
+  // Fonts the browser does not find by name are read from their files, in every template that uses them.
+  const usedFonts = [settings.look, ...Object.values(settings.looks ?? {}), ...songs.map((song) => song.look)]
+    .flatMap((l) => (l?.type ? [l.type.title, l.type.credit, l.type.list] : []))
+    .flatMap((style) => [style?.font ?? "", style?.latinFont ?? ""])
+    .filter((name, i, all) => name.trim() && all.indexOf(name) === i)
+    .join("\n");
+  useEffect(() => {
+    if (!ready || !usedFonts) return;
+    const missing = usedFonts.split("\n").filter((name) => !hasFont(name));
+    if (!missing.length) return;
+    if (!allFonts) return void knownFonts();
+    void Promise.all(missing.map(bringFont)).then((came) => {
+      // The same settings in a new object: every picture with text is drawn again.
+      if (came.some(Boolean)) setSettings((now) => ({ ...now }));
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [usedFonts, allFonts, ready]);
   const latest = useRef(scene);
   latest.current = scene;
   // While another project opens there is no scene for a moment; an export in the background stays.
@@ -3615,6 +3631,7 @@ export const App = () => {
           name: card.label,
           note: own ? "Saved style" : lists[card.d] ? sizeAndLength(lists[card.d]!) : "Loading…",
           here: !own && card.here,
+          hasSongs: !own && Boolean(lists[card.d]?.some((song) => !song.id.startsWith("demo-"))),
           own,
           picture: card.picture,
         };
@@ -5958,6 +5975,32 @@ export const App = () => {
                       of songs (up to 6 at once), the padding and the gap. Each song is as tall as the Song list size
                       and line height in Text › Typography make it.
                     </p>
+                  </Group>
+                )}
+                {layered && (show(null) || sel === "panel" || sel === "list") && (
+                  <Group title="Glass">
+                    {sel !== "panel" && (
+                      <Slider
+                        id="row-glass"
+                        label="Playing"
+                        value={vlook.rowGlass ?? GLASS_STRENGTH}
+                        onChange={(rowGlass) => editLook({ rowGlass })}
+                      />
+                    )}
+                    {sel !== "list" && vlook.panel === "glass" && (
+                      <Slider
+                        id="panel-glass"
+                        label="Panel"
+                        value={vlook.panelGlass ?? GLASS_STRENGTH}
+                        onChange={(panelGlass) => editLook({ panelGlass })}
+                      />
+                    )}
+                    <p className="hint small">0% is clear, 50% is the design, 100% is the strongest.</p>
+                    {(vlook.rowGlass !== undefined || vlook.panelGlass !== undefined) && (
+                      <button type="button" onClick={() => editLook({ rowGlass: undefined, panelGlass: undefined })}>
+                        Reset glass
+                      </button>
+                    )}
                   </Group>
                 )}
                 {show(null) && !focusWide && !glassWide && !solo && (
