@@ -515,6 +515,15 @@ const useStyle = (ctx: Ctx, style: TextStyle, px: number, appFont: string, weigh
   ctx.font = fontOf(ctx, style, px, appFont, weight).css;
   ctx.letterSpacing = `${(px * style.letterSpacing) / 100}px`;
 };
+/** How wide the numbers' column is: as the widest number in the names' size, so no number touches a name. */
+const numberWidth = (ctx: Ctx, style: TextStyle, px: number, appFont: string, songs: Scene["songs"]) => {
+  const khmer = songs.some((s) => isKhmer(s.title));
+  ctx.save();
+  useStyle(ctx, style, px, appFont, 700);
+  const widest = Math.max(ROW.numberW, ...songs.map((_, i) => ctx.measureText(number(i, khmer)).width));
+  ctx.restore();
+  return widest;
+};
 /** A text's own colour and opacity; white without them. */
 const paint = (style: TextStyle) => rgba(style.color ?? "#ffffff", style.opacity ?? 1);
 /** Fills a text and, when the style has one, its outline: outside, under the letters. */
@@ -682,6 +691,7 @@ export const drawGlassStatic = (ctx: Ctx, { scene, index, change, clip = NO_CLIP
     // Room for the cards' shadows: the padding, and more when the list does not scroll.
     const spare = Math.min(songs.length <= L.visible ? 18 : 4, L.list.top - L.panel.y);
     const timePx = Math.max(11, size * 0.56);
+    const numberW = numberWidth(ctx, style, size, font, songs);
     ctx.save();
     ctx.beginPath();
     ctx.rect(L.panel.x + 2, list.top - spare, L.panel.w - 4, list.h + spare * 2);
@@ -721,19 +731,18 @@ export const drawGlassStatic = (ctx: Ctx, { scene, index, change, clip = NO_CLIP
         ctx.restore();
         room -= pw + ROW.gap;
       }
-      // The number, small and faint; the song playing has moving bars there instead.
+      // The number, as large as the name but faint; the song playing has moving bars there instead.
       ctx.textAlign = "left";
       const nx = b.x + ROW.pad;
-      ctx.font = `600 ${Math.max(10, size * 0.5)}px ${khmer ? font : LATIN}`;
+      useStyle(ctx, style, size, font, 700);
       ctx.fillStyle = "rgba(255,255,255,0.55)";
       ctx.globalAlpha = 1 - on;
-      ctx.fillText(number(i, khmer), nx, mid + 1);
+      ctx.fillText(number(i, khmer), nx, mid);
       ctx.globalAlpha = 1;
       // The name.
-      useStyle(ctx, style, size, font, 700);
       ctx.fillStyle = paint(style);
       ctx.shadowColor = "transparent";
-      const x = nx + ROW.numberW + ROW.gap;
+      const x = nx + numberW + ROW.gap;
       textFx(ctx, nameFx, style, ellipsis(ctx, cased(song.title, style.case), room - x), x, mid);
     });
     ctx.restore();
@@ -767,7 +776,8 @@ export const drawGlassLive = (
   // Moving bars where the number was, standing on one line, in their gradient (or colour).
   const w = Math.max(2.5, size * 0.12);
   const gap = w * 0.6;
-  const bx = b.x + ROW.pad + (ROW.numberW - (4 * w + 3 * gap)) / 2;
+  const numberW = numberWidth(ctx, style, size, family(settings.look.khmerFont), songs);
+  const bx = b.x + ROW.pad + (numberW - (4 * w + 3 * gap)) / 2;
   const floor = mid + size * 0.34;
   const most = size * 0.7;
   ctx.beginPath();
