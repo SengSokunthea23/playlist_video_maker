@@ -413,7 +413,8 @@ export const glassLayout = (look: Look, style: TextStyle, count: number, index =
   const type = typeOf(look);
   const x = PANEL.x + (type.listX ?? 0);
   const y = PANEL.y + (type.listY ?? 0);
-  const room = Math.max(60, PANEL_BOTTOM - y) - pad * 2 - gap * (visible - 1);
+  // Measured from the panel's place in the design, so moving it never changes its size.
+  const room = PANEL_BOTTOM - PANEL.y - pad * 2 - gap * (visible - 1);
   const cardH = Math.max(12, Math.min(style.size * line * 0.84, room / visible));
   const size = Math.min(style.size, cardH / (line * 0.84));
   const step = cardH + gap;
